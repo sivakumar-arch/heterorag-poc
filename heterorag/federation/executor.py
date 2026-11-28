@@ -97,6 +97,7 @@ class StepRecord:
     outside_bound: int | None = None  # same-entity bind: ids returned that are not in the bound set (None: not applicable)
                                       # Counted for every same-entity bound set step, in or out of the C5 scope (Batch 99)
     bind_origin: str | None = None    # who wrote the step's bind: "planner" or "policy" (None: no bind); Batch 99
+    nulls_dropped: int = 0            # null values returned by the store for a set step and not kept (Batch 109)
 
     def to_dict(self) -> dict[str, Any]:
         v = self.value
@@ -112,7 +113,7 @@ class StepRecord:
             "bytes": self.bytes, "bytes_out": self.bytes_out, "cap_hit": self.cap_hit,
             "wall_ms": round(self.wall_ms, 3), "error": self.error,
             "premise_failed": self.premise_failed, "outside_bound": self.outside_bound,
-            "bind_origin": self.bind_origin,
+            "bind_origin": self.bind_origin, "nulls_dropped": self.nulls_dropped,
         }
 
 
@@ -252,7 +253,7 @@ class Executor:
         if outside and self._contain and containment_applies(step):
             return StepRecord(step.id, Status.FAILED, Guarantee.NONE, rows_read=rec.rows_read, calls=rec.calls,
                               batches=rec.batches, failed_batches=rec.failed_batches, bytes=rec.bytes,
-                              bytes_out=rec.bytes_out, cap_hit=rec.cap_hit,
+                              bytes_out=rec.bytes_out, cap_hit=rec.cap_hit, nulls_dropped=rec.nulls_dropped,
                               error=f"containment violated: {outside} of {len(rec.value)} returned identifiers "
                                     f"are not in the bound set of {len(allowed)}", outside_bound=outside)
         return rec
@@ -315,17 +316,18 @@ class Executor:
                               value=res.values[0] if ok else None, error=None if ok else
                               (res.error or "scalar step did not return exactly one value"), **base)
         complete = res.exhausted and res.error is None
-        status = Status.COMPLETE if complete else (Status.PARTIAL if n else Status.FAILED)
-        value = _as_value(step.kind, res.values)
+        values, nulls = _drop_nulls(step.kind, res.values)
+        status = Status.COMPLETE if complete else (Status.PARTIAL if values else Status.FAILED)
+        value = _as_value(step.kind, values)
         return StepRecord(step.id, status, G.seed(step.kind, status),
                           value=value if status is not Status.FAILED else None,
-                          error=res.error, failed_batches=0 if complete else 1, **base)
+                          error=res.error, failed_batches=0 if complete else 1, nulls_dropped=nulls, **base)
 
     def _batched(self, step: Step, query: str, keys: list, src_g: Guarantee,
                  client: StoreClient) -> StepRecord:
         name = step.bind.name
         acc: set = set()
-        calls = batches = failed = nbytes = nbytes_out = 0
+        calls = batches = failed = nbytes = nbytes_out = nulls = 0
         capped = False
         errors: list[str] = []
         for i in range(0, len(keys), self._batch):
@@ -344,7 +346,9 @@ class Executor:
                 continue
             res = call.result
             nbytes += logical_bytes(res.values)
-            acc.update(res.values)
+            kept, dropped = _drop_nulls(step.kind, res.values)
+            nulls += dropped
+            acc.update(kept)
             if res.error is not None:
                 failed += 1
                 errors.append(res.error)
@@ -365,7 +369,7 @@ class Executor:
         own = G.seed(step.kind, status)
         g = G.retrieve_with_bind(src_g, own) if status is not Status.FAILED else Guarantee.NONE
         value = frozenset(acc) if status is not Status.FAILED else None
-        return StepRecord(step.id, status, g, value=value, **base)
+        return StepRecord(step.id, status, g, value=value, nulls_dropped=nulls, **base)
 
     # ------------------------------------------------------------------ combine
 
@@ -397,6 +401,17 @@ class _Call:
     result: FetchResult | None
     calls: int
     error: str | None
+
+
+def _drop_nulls(kind: Kind, values: Sequence) -> tuple[list, int]:
+    """(values kept, number of nulls dropped). A null is never a valid identifier: a correct query returns one for an
+    OPTIONAL MATCH or an outer join with no match, and kept in a set it would make a correct answer wrong, make the
+    containment counter (C5) count it as outside the bound set, and break the sorting of a set that also holds an
+    identifier. Only set steps are filtered (decision of 2026-11-28); a ranked or scalar step is unchanged."""
+    if kind is not Kind.SET:
+        return list(values), 0
+    kept = [v for v in values if v is not None]
+    return kept, len(values) - len(kept)
 
 
 def _as_value(kind: Kind, values: Sequence):

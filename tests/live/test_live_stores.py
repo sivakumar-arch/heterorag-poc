@@ -296,3 +296,26 @@ def test_a_null_row_on_a_live_store_does_not_fire_c6(clients, case):
     r = c6.probe(clients[store], step, q)
     print(f"{case}: {r}")
     assert r.status == c6.PASSED, r
+
+
+# Batch 109: correct per-key outer joins return a null for a key with no match; the executor drops it and counts it.
+NULL_PER_KEY = {
+    "sql outer join": (Store.SQL, "SELECT u.id FROM unnest(%(s1)s) AS k(id) LEFT JOIN users u ON u.id = k.id"),
+    "graph optional match": (Store.GRAPH, "UNWIND $s1 AS k OPTIONAL MATCH (u:User {id: k}) RETURN u.id"),
+}
+
+
+@pytest.mark.parametrize("case", list(NULL_PER_KEY))
+def test_executor_drops_a_live_null_and_keeps_the_real_identifier(ctx, clients, case):
+    from tests.federation.test_executor import Fake, table
+    store, q = NULL_PER_KEY[case]
+    (real,) = ctx.db.execute("SELECT MIN(id) FROM v_users").fetchone()
+    missing = -999_999_999                                  # no user has this id
+    plan = Plan((Step("s1", Op.RETRIEVE, Store.DOC, Mode.FILTER, "q", output="user"),
+                 Step("s2", Op.RETRIEVE, store, None, "q", inputs=("s1",), bind=Bind("s1", "user"), output="user")))
+    run = Executor({Store.DOC: Fake(table({"s1": [int(real), missing]})), store: clients[store]},
+                   containment=True).run(plan, {"s1": "fake", "s2": q})
+    s2 = run.records["s2"]
+    print(f"{case}: value {sorted(s2.value or [])}, nulls dropped {s2.nulls_dropped}, outside {s2.outside_bound}")
+    assert s2.value == frozenset({int(real)}) and s2.nulls_dropped == 1 and s2.outside_bound == 0
+    assert run.answer.exact and run.answer.value == [int(real)]
