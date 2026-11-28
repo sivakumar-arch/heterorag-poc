@@ -47,7 +47,9 @@ from . import union
 T_INDEPENDENT = 200      # decision D12: largest independent sub-result for class P
 H_BENCH = 10_000         # hard cap on the rows of one retrieve step (benchmark setting)
 MAX_SET = 50             # decision D15: largest identifier-set answer
-GENERATOR_VERSION = "2.4"      # 2.4: validator caps per entity from the oracle, holder sets and bands for H1,
+GENERATOR_VERSION = "2.5"      # 2.5: S2 wordings 1 and 3 revised after the outside wording check (Batch 108); no other
+                               #      template, plan, gold or draw changes
+                               # 2.4: validator caps per entity from the oracle, holder sets and bands for H1,
 #   thresholds that must change the answer (Batch 105b). 2.3: step sizes and hashes in every record of a template with step sets; class F
                                #      rules, quotas and group caps (Batch 103); no question of an existing template changes
                                # 2.2: N1 correct-empty controls D01E and D05E (Batch 102); no other template changes

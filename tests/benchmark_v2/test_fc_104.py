@@ -1,6 +1,6 @@
 """Batch 104: first-contact templates S1, S2 and H2 (class F).
 
-Checks: wording as decided (H2 verbatim from the hand-in v1.2; S1 and S2 as decided on 2026-11-26); the gold of every
+Checks: wording as decided (H2 verbatim from the hand-in v1.2; S1 as decided on 2026-11-26, S2 as revised on 2026-11-28); the gold of every
 generated question re-derived with direct queries on the oracle views, not with the gold functions; the H2 selection
 rule and exclusive-reading gold; draw caps; rank thresholds with ties; the reference queries on fake stores that
 answer from the oracle; the supply report. The synthetic world is small, so H = 40 as in the class D tests.
@@ -40,9 +40,10 @@ def test_templates_wording_and_class():
                                     'have a score of at least {number}?')
     assert fc.S1.paraphrases[1] == ('Among the questions marked as duplicates of a question tagged "{tag}", '
                                     'list those with a score of {number} or more.')
-    assert fc.S2.paraphrases[0] == ('Which users who asked a question tagged "{tag_a}" have not asked a question '
-                                    'tagged "{tag_b}"?')
-    assert fc.S2.paraphrases[2].endswith('who have never asked a question tagged "{tag_b}".')
+    assert fc.S2.paraphrases == (                       # generator 2.5: wordings 1 and 3 as confirmed by the outside check
+        'Which users who asked a question tagged "{tag_a}" have never asked a question tagged "{tag_b}"?',
+        'List the users who have asked a question with the tag "{tag_a}" but never a question with the tag "{tag_b}".',
+        'Find users who have asked at least one question tagged "{tag_a}" and none tagged "{tag_b}".')
     assert fc.H2.paraphrases == (                       # hand-in v1.2, verbatim
         'Which questions tagged with "{tag}" have either the word "{word}" in their title or an accepted answer?',
         'List questions carrying the tag "{tag}" that either feature the word "{word}" in their title or possess an accepted answer.',

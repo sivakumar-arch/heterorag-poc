@@ -15,7 +15,8 @@ S1  questions marked as duplicates of a question tagged TAG with a score of at l
     exceeds the validator's cap); two ranks that give the same NUMBER for one tag give one candidate (the smaller
     rank). Stratum = rank; quota 8, 8, 7, 7 for ranks 2, 5, 10, 20 (of 30), and a shortfall of rank 20 is filled
     from rank 10 and recorded (decision of 2026-11-26, second round).
-S2  users who asked a question tagged TAG_A and have never asked one tagged TAG_B (authors' wording): both asker
+S2  users who asked a question tagged TAG_A and have never asked one tagged TAG_B (authors' wording, checked by
+    the collaborator who wrote H1 to H4; wordings 1 and 3 revised after her check and confirmed by her, 2026-11-28, generator 2.5): both asker
     sets within H, the sets overlap, 1 to 50 users remain. TAG_B among the 40 largest tags with at most H askers,
     as in the Batch 97 pilot.
 H2  questions tagged TAG with the word WORD in the title or an accepted answer (the collaborator who wrote H1 to H4's wording, v1.2,
@@ -233,9 +234,9 @@ def s2_steps(c: Ctx, p: dict) -> dict[str, set]:
 
 S2 = Template(
     "S2", "F", "dev", "ids", "user",
-    ("Which users who asked a question tagged \"{tag_a}\" have not asked a question tagged \"{tag_b}\"?",
+    ("Which users who asked a question tagged \"{tag_a}\" have never asked a question tagged \"{tag_b}\"?",
      "List the users who have asked a question with the tag \"{tag_a}\" but never a question with the tag \"{tag_b}\".",
-     "Find askers of questions tagged \"{tag_a}\" who have never asked a question tagged \"{tag_b}\"."),
+     "Find users who have asked at least one question tagged \"{tag_a}\" and none tagged \"{tag_b}\"."),
     (Step("a", "retrieve", "graph", question="users who asked a question tagged TAG_A", output="user"),
      Step("b", "retrieve", "graph", question="users who asked a question tagged TAG_B", output="user"),
      Step("c", "subtract", inputs=("a", "b"), output="user")),
