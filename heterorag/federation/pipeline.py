@@ -106,6 +106,14 @@ class Federation:
         """The executor's store clients, by store (Batch 107: the C6 positive control)."""
         return self._executor.clients
 
+    def provider_settings(self) -> dict[str, dict]:
+        """Per role: the reply limit and what the provider chain runs with (``llm_config.provider_settings``)."""
+        from .llm_config import provider_settings
+        out = {}
+        for role, part in (("planner", self._planner), ("translator", self._translator)):
+            out[role] = {"max_tokens": getattr(part, "_max", None), **provider_settings(part.llm)}
+        return out
+
     def sampling_sent(self) -> dict[str, str]:
         """The sampling each role's provider reports having sent, per role."""
         return {"planner": self._planner.llm.sampling_sent, "translator": self._translator.llm.sampling_sent}

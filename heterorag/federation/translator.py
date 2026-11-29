@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from . import c6 as c6mod
 from .contract import ID_CONTRACT, Catalogue
 from .guarantee import Kind
-from .llm_config import MeteredProvider, Usage, semantic_checks_enabled
+from .llm_config import TRANSLATOR_REPLY_LIMIT, MeteredProvider, Usage, semantic_checks_enabled
 from .plan import Mode, Step, Store
 from .step_validator import StepValidator
 
@@ -205,7 +205,7 @@ def clean_reply(text: str) -> str:
 
 class Translator:
     def __init__(self, provider: MeteredProvider, descriptors: dict, catalogue: Catalogue,
-                 *, max_tokens: int = 1500, dry_run: dict | None = None, semantic_checks: bool | None = None,
+                 *, max_tokens: int = TRANSLATOR_REPLY_LIMIT, dry_run: dict | None = None, semantic_checks: bool | None = None,
                  c6_clients: dict | None = None):
         """``descriptors`` maps Store to the Layer 1 ServiceDescriptor of that store. ``dry_run``
         maps Store to a function ``(step, query) -> list[str]`` that asks the store to check the

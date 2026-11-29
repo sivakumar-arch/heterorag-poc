@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 
 from .contract import ID_CONTRACT
-from .llm_config import MeteredProvider, Usage
+from .llm_config import PLANNER_REPLY_LIMIT, MeteredProvider, Usage
 from .plan import MAX_DEPTH, MAX_STEPS, Op, Plan, PlanError, Store
 
 _STORE_KEYS = {Store.SQL: "sql", Store.GRAPH: "graph", Store.DOC: "doc"}
@@ -170,7 +170,7 @@ def extract_json(text: str):
 
 
 class Planner:
-    def __init__(self, provider: MeteredProvider, descriptors: dict, *, max_tokens: int = 2000):
+    def __init__(self, provider: MeteredProvider, descriptors: dict, *, max_tokens: int = PLANNER_REPLY_LIMIT):
         self._llm, self._max = provider, max_tokens
         self._services = describe_services(descriptors)
 

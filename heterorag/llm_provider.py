@@ -75,6 +75,23 @@ class LLMResponse:
     # Part of reply_tokens spent on internal reasoning (billed as output). 0 when the
     # model does not think or the SDK does not report it.
     thinking_tokens: int = 0
+    # Why the reply ended, as the provider reports it (Ollama ``done_reason``, Anthropic ``stop_reason``);
+    # empty when not reported. Batch 116.
+    stop_reason: str = ""
+
+    @property
+    def hit_limit(self) -> bool:
+        """The reply stopped at the token limit (a limit stop, Batch 116)."""
+        return self.stop_reason in LIMIT_STOP_REASONS
+
+
+# Ollama reports "length", Anthropic "max_tokens", when a reply ends at the token limit.
+LIMIT_STOP_REASONS = frozenset({"length", "max_tokens"})
+
+
+class ContextWindowError(RuntimeError):
+    """A call refused before it is sent because the prompt and the reply limit would not fit the context window
+    (Ollama would otherwise drop the start of the prompt without an error). Batch 116."""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -252,6 +269,7 @@ class AnthropicProvider(LLMProvider):
             model           = (getattr(response, "model", None)
                                if isinstance(getattr(response, "model", None), str) else None) or self.model,
             thinking_tokens = thinking + spent_think,
+            stop_reason     = str(getattr(response, "stop_reason", "") or ""),
         )
 
 
@@ -421,6 +439,8 @@ class OllamaProvider(LLMProvider):
         self.model = model
         self.num_ctx, self.model_default_sampling, self.strip_think = num_ctx, model_default_sampling, strip_think
         self.think = think      # None: the model's own mode; False/True/"low"/"medium"/"high" are sent to Ollama as given
+        self.timeout = timeout
+        self.context_refusals = 0       # calls refused by check_context (Batch 116)
         if client is not None:
             self._client = client
         else:
@@ -433,11 +453,17 @@ class OllamaProvider(LLMProvider):
                 )
         log.info("OllamaProvider: model=%s host=%s num_ctx=%s", model, host, num_ctx)
 
-    def check_context(self, chars: int) -> None:
-        """Refuse a prompt that would not fit the context window, instead of letting Ollama cut its start."""
-        if self.num_ctx and chars / self.CHARS_PER_TOKEN > 0.9 * self.num_ctx:
-            raise RuntimeError(f"the prompt (about {int(chars / self.CHARS_PER_TOKEN)} tokens) would fill more than 90 percent of "
-                               f"the context window ({self.num_ctx}); Ollama would drop its start. Raise HETERORAG_OLLAMA_NUM_CTX")
+    def check_context(self, chars: int, max_tokens: int = 0) -> None:
+        """Refuse a call whose prompt and reply limit would not fit the context window, instead of letting Ollama cut
+        the start of the prompt. The prompt is estimated at ``CHARS_PER_TOKEN`` characters a token (an estimate that
+        errs towards refusing); the reply limit counts in full (Batch 116: before it, only the prompt counted).
+        A refused call is not sent; it is counted in ``context_refusals`` and raises ``ContextWindowError``."""
+        est = chars / self.CHARS_PER_TOKEN
+        if self.num_ctx and est + max_tokens > 0.9 * self.num_ctx:
+            self.context_refusals += 1
+            raise ContextWindowError(
+                f"the prompt (about {int(est)} tokens) and the reply limit ({max_tokens}) would fill more than 90 percent "
+                f"of the context window ({self.num_ctx}); Ollama would drop the start of the prompt. The call was not sent")
 
     def sampling_sent(self) -> str:
         return "model_default" if self.model_default_sampling else "temperature"
@@ -456,7 +482,7 @@ class OllamaProvider(LLMProvider):
         return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
 
     def complete(self, prompt: str, *, max_tokens: int = 512, temperature: float = 0.0) -> LLMResponse:
-        self.check_context(len(prompt))
+        self.check_context(len(prompt), max_tokens)
         extra = {} if self.think is None else {"think": self.think}
         response = self._client.chat(
             model   = self.model,
@@ -467,6 +493,7 @@ class OllamaProvider(LLMProvider):
         text  = response["message"]["content"] if isinstance(response, dict) else response.message.content
         usage = response.get("prompt_eval_count", 0) if isinstance(response, dict) else getattr(response, "prompt_eval_count", 0)
         reply = response.get("eval_count", 0) if isinstance(response, dict) else getattr(response, "eval_count", 0)
+        done = response.get("done_reason", "") if isinstance(response, dict) else getattr(response, "done_reason", "")
         text = (text or "").strip()
         if self.strip_think:
             text = self.without_think(text)
@@ -475,6 +502,7 @@ class OllamaProvider(LLMProvider):
             prompt_tokens = usage or 0,
             reply_tokens  = reply or 0,
             model         = self.model,
+            stop_reason   = str(done or ""),
         )
 
 

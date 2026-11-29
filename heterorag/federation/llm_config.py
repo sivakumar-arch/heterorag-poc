@@ -45,16 +45,20 @@ class Usage:
     reply_tokens: int = 0
     thinking_tokens: int = 0
     seconds: float = 0.0
+    limit_stops: int = 0            # replies that ended at the token limit (Batch 116)
+    max_prompt_tokens: int = 0      # the largest single prompt, in the provider's token count (Batch 116)
 
     def __add__(self, other: "Usage") -> "Usage":
         return Usage(self.calls + other.calls, self.prompt_tokens + other.prompt_tokens,
                      self.reply_tokens + other.reply_tokens,
-                     self.thinking_tokens + other.thinking_tokens, self.seconds + other.seconds)
+                     self.thinking_tokens + other.thinking_tokens, self.seconds + other.seconds,
+                     self.limit_stops + other.limit_stops, max(self.max_prompt_tokens, other.max_prompt_tokens))
 
     def to_dict(self) -> dict:
         return {"calls": self.calls, "prompt_tokens": self.prompt_tokens,
                 "reply_tokens": self.reply_tokens, "thinking_tokens": self.thinking_tokens,
-                "seconds": round(self.seconds, 3)}
+                "seconds": round(self.seconds, 3), "limit_stops": self.limit_stops,
+                "max_prompt_tokens": self.max_prompt_tokens}
 
 
 class MeteredProvider(LLMProvider):
@@ -92,7 +96,7 @@ class MeteredProvider(LLMProvider):
         t0 = time.perf_counter()
         resp: LLMResponse = self.inner.complete(prompt, max_tokens=max_tokens, temperature=temperature)
         u = Usage(1, resp.prompt_tokens, resp.reply_tokens, resp.thinking_tokens,
-                  time.perf_counter() - t0)
+                  time.perf_counter() - t0, int(getattr(resp, "hit_limit", False)), resp.prompt_tokens or 0)
         with self._lock:
             self._total = self._total + u
             if resp.model:
@@ -165,6 +169,41 @@ def make_provider(model: str, role: str) -> MeteredProvider:
                                strip_think=True, timeout=cfg["timeout"], think=cfg["think"])
         return MeteredProvider(RetryingProvider(inner), role=role)
     return MeteredProvider(RetryingProvider(AnthropicProvider(model=model)), role=role)
+
+
+# Reply limits of the two roles (tokens), as used by every registered run (Batch 116 makes them named constants).
+PLANNER_REPLY_LIMIT, TRANSLATOR_REPLY_LIMIT = 2000, 1500
+
+
+def reply_bonus(env=None) -> int:
+    """HETERORAG_REPLY_BONUS: tokens added to the reply limit of both roles, repair calls included (Batch 116).
+    Unset or empty: 0. Only the conditional Gemma thinking-on run sets it (4000, registered 2026-11-15)."""
+    e = os.environ if env is None else env
+    raw = str(e.get("HETERORAG_REPLY_BONUS", "") or "").strip()
+    if not raw:
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if n < 0:
+        raise ValueError(f"HETERORAG_REPLY_BONUS={raw!r}: use a whole number of tokens, 0 or more (or leave it unset)")
+    return n
+
+
+def provider_settings(provider) -> dict:
+    """What a role's provider chain runs with, read from the chain (MeteredProvider, RetryingProvider, then the
+    provider itself): the effective retry count and, for a local model, the timeout, the context window and the
+    calls refused by the context guard. Keys the chain does not have are None."""
+    out = {"max_retries": None, "ollama_timeout": None, "num_ctx": None, "context_refusals": None}
+    p, seen = provider, 0
+    while p is not None and seen < 5:
+        if "max_retries" in vars(p):
+            out["max_retries"] = p.max_retries
+        if "context_refusals" in vars(p):
+            out.update(ollama_timeout=p.timeout, num_ctx=p.num_ctx, context_refusals=p.context_refusals)
+        p, seen = vars(p).get("inner"), seen + 1
+    return out
 
 
 def semantic_checks_enabled(env=None) -> bool:

@@ -187,6 +187,7 @@ def run_one(rec: dict, federation, plan: Plan | None = None) -> dict:
         "plan": out.plan.to_dict() if out.plan else None,
         "queries": out.queries,
         "usage": {"planner": out.planner_usage.to_dict(), "translator": out.translator_usage.to_dict()},
+        "limit_stops": out.planner_usage.limit_stops + out.translator_usage.limit_stops,     # Batch 116
         "rows_read": int(totals.get("rows_read", 0)), "native_calls": int(totals.get("calls", 0)),
         "store_ms": round(float(totals.get("wall_ms", 0.0)), 1),
         # Batch 91: volume moved, the hard cap, and where the time went. Result files made before this batch hold
@@ -282,7 +283,8 @@ EXIT_C6_CONTROL = 3       # Batch 107: the C6 positive control failed and the ru
 def build_federation(env=None, store_check: bool = True, bind_policy: str = "none", cap: int = CAP):
     from heterorag.federation.clients import live_clients
     from heterorag.federation.contract import poc_catalogue
-    from heterorag.federation.llm_config import RoleModels, make_provider
+    from heterorag.federation.llm_config import (PLANNER_REPLY_LIMIT, TRANSLATOR_REPLY_LIMIT, RoleModels, make_provider,
+                                                 reply_bonus)
     from heterorag.federation.pipeline import Federation
     from heterorag.federation.planner import Planner
     from heterorag.federation.plan import Store
@@ -292,10 +294,11 @@ def build_federation(env=None, store_check: bool = True, bind_policy: str = "non
     models = RoleModels.from_env(env)
     desc = {Store.SQL: USER_ACTIVITY_DESCRIPTOR, Store.GRAPH: KNOWLEDGE_GRAPH_DESCRIPTOR,
             Store.DOC: CONTENT_SERVICE_DESCRIPTOR}
+    bonus = reply_bonus(env)                         # Batch 116: 0 unless HETERORAG_REPLY_BONUS is set
     pm, tm = make_provider(models.planner, "planner"), make_provider(models.translator, "translator")
     clients = live_clients(env)
-    fed = Federation(Planner(pm, desc),
-                     Translator(tm, desc, poc_catalogue(),
+    fed = Federation(Planner(pm, desc, max_tokens=PLANNER_REPLY_LIMIT + bonus),
+                     Translator(tm, desc, poc_catalogue(), max_tokens=TRANSLATOR_REPLY_LIMIT + bonus,
                                 dry_run={s: c.validate for s, c in clients.items()} if store_check else None,
                                 c6_clients=clients),     # Batch 107: C6 runs only while the semantic checks are on
                      Executor(clients, cap=cap), bind_policy=BindPolicy(bind_policy))
@@ -393,7 +396,13 @@ def main(argv: list[str] | None = None, federation=None, models=None) -> int:
                 "semantic_checks": checks_on, "c6_control": c6_control,
                 # with the checks on, a run counts for F only if the control ran and passed (None: checks off)
                 "counts_for_F": bool(c6_control and c6_control["ok"]) if checks_on else None,
-                "c6_by_store": c6_totals(rows)}
+                "c6_by_store": c6_totals(rows),
+                # Batch 116: reply limits, retries, timeout and window per role, as the run used them, and the
+                # bonus as set (0 for every registered run except the Gemma thinking-on run)
+                "reply_bonus": os.environ.get("HETERORAG_REPLY_BONUS") or "0",
+                "providers": federation.provider_settings() if hasattr(federation, "provider_settings") else None,
+                "limit_stops": sum(int(r.get("limit_stops") or 0) for r in rows),
+                "context_refusals": sum(1 for r in rows if r.get("context_refusal"))}
 
     if c6_control is not None and not c6_control["ok"] and not args.continue_after_c6_control_failure:
         # an existing --out (for example a run being resumed) is never overwritten: the record goes beside it
@@ -424,7 +433,8 @@ def main(argv: list[str] | None = None, federation=None, models=None) -> int:
                    "guarantee": "none", "reason": f"crash: {type(ex).__name__}: {ex}", "plan": None,
                    "queries": {}, "usage": {"planner": {"prompt_tokens": 0, "reply_tokens": 0},
                                             "translator": {"prompt_tokens": 0, "reply_tokens": 0}},
-                   "rows_read": 0, "native_calls": 0, "store_ms": 0.0, "total_s": 0.0, "step_errors": []}
+                   "rows_read": 0, "native_calls": 0, "store_ms": 0.0, "total_s": 0.0, "step_errors": [],
+                   "limit_stops": 0, "context_refusal": type(ex).__name__ == "ContextWindowError"}   # Batch 116
             if resume.is_infra_exception(ex):                    # the API could not be reached: not a result
                 row["infra"] = True
         rows.append(row)
