@@ -42,18 +42,31 @@ def fresh_like():
     return out
 
 
-def test_the_sample_has_78_questions_split_32_16_30_by_checker():
+def test_the_sample_has_78_questions_split_32_46_by_checker():
     chosen, notes = osm.select(fresh_like())
     assert len(chosen) == 78 and notes == []
     by = {}
     for r in chosen:
         by[r["oracle_check"]["checker"]] = by.get(r["oracle_check"]["checker"], 0) + 1
-    assert by == {osm.OUTSIDE_2: 32, osm.COLLABORATOR: 16, osm.SIVA: 30}
+    assert by == {osm.READER_1: 32, osm.SIVA: 46}                # Batch 118: S1 and S2 to Siva, H1 to H4 to reader 1
+    assert {r["template"] for r in chosen if r["oracle_check"]["checker"] == osm.READER_1} == {"H1", "H2", "H3", "H4"}
+    assert {"S1", "S2"} <= {r["template"] for r in chosen if r["oracle_check"]["checker"] == osm.SIVA}
     shapes = {}
     for r in chosen:
         shapes[r["oracle_check"]["shape"]] = shapes.get(r["oracle_check"]["shape"], 0) + 1
     assert shapes == {"H1": 8, "H2": 8, "H3": 8, "H4": 8, "S1": 8, "S2": 8, "N1": 10,
                       "D01": 5, "D05": 5, "D07": 5, "D04": 5}
+
+
+@pytest.mark.parametrize("seed,digest", [
+    (osm.SEED, "fa3a5dc3ad56d6cc640b51a50083cca20088fc2c5e8260e7f2b01e5696b48fc5"),
+    (7, "9a5a25ef093654abdd41cbecbc050f84139d44221745908a08bf4485b993c7e6")])
+def test_moving_the_checkers_leaves_the_selected_questions_unchanged(seed, digest):
+    """Batch 118: the digests are of the selected ids, in order, as the code before the batch selected them; the
+    checker label is not an input to the draw."""
+    import hashlib
+    ids = [r["question_id"] for r in osm.select(fresh_like(), seed)[0]]
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest
 
 
 def test_h4_takes_two_per_year_and_covers_every_rank_and_variant():

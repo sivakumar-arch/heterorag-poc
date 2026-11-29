@@ -3,8 +3,8 @@
 The pre-registration hand-checks 78 questions against reference queries before any model run (section 3; the
 split of the handoff of 2026-11-15, section 9 item 7; the H1 and H4 constraints of decision 2026-11-16):
 
-- first-contact, 8 per shape (48): H1 to H4 checked by a second outside person (32), S1 and S2 by the
-  collaborator who wrote H1 to H4 (16; assignment as registered, under review);
+- first-contact, 8 per shape (48): H1 to H4 checked by unrelated reader 1 (32), S1 and S2 by Siva (16)
+  (Batch 118, decision of 2026-11-29: the writer of H1 to H4 checks none of them);
   - H4: two questions per usable year, covering every threshold rank and every wording variant present at
     least once;
   - H1: five over-cap questions from five different years, and three within-cap questions;
@@ -38,13 +38,12 @@ from .questions import variant_of
 
 SEED = 20261128          # fixed before generation (Batch 106); recorded in the v1.8 queue
 
-OUTSIDE_2 = "second outside person"
-COLLABORATOR = "the collaborator (shape author)"   # not named in public material (2026-11-28)
+READER_1 = "unrelated reader 1"
 SIVA = "Siva"
 
 # shape -> (quota, checker). N1 is the pair of templates D01E and D05E, selected by cell (``empty_at``).
-QUOTAS = {"H1": (8, OUTSIDE_2), "H2": (8, OUTSIDE_2), "H3": (8, OUTSIDE_2), "H4": (8, OUTSIDE_2),
-          "S1": (8, COLLABORATOR), "S2": (8, COLLABORATOR),
+QUOTAS = {"H1": (8, READER_1), "H2": (8, READER_1), "H3": (8, READER_1), "H4": (8, READER_1),
+          "S1": (8, SIVA), "S2": (8, SIVA),
           "N1": (10, SIVA),
           "D01": (5, SIVA), "D05": (5, SIVA), "D07": (5, SIVA), "D04": (5, SIVA)}
 N1_TEMPLATES = ("D01E", "D05E")
