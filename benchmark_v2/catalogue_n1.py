@@ -56,7 +56,8 @@ from bisect import bisect_right
 from collections import Counter
 
 from . import union
-from .catalogue_d import D01, D05, _askers_by_tag, _reputation, _reputations_sorted, d01_gold, d01_steps, d05_steps
+from .catalogue_d import (D01, D05, _askers_by_tag, _reputation, _reputations_sorted, d01_gold, d01_steps,
+                          d05_alternatives, d05_steps)
 from .questions import N1_FINAL, N1_INTERMEDIATE, STOPWORDS, Ctx, Gold, Template
 
 BODY_MIN_DF = 20            # an intermediate-cell word occurs in at least this many question bodies
@@ -242,7 +243,7 @@ def d05e_sample(c: Ctx, n: int):
 
 def d05e_gold(c: Ctx, p: dict) -> Gold:
     g, d = set(c.tagged(p["tag"])), set(c.title_postings().get(p["word"], ()))
-    return Gold(sorted(g & d), {"graph": len(g), "doc": len(d)})
+    return Gold(sorted(g & d), {"graph": len(g), "doc": len(d)}, extra=d05_alternatives(c, p, g & d))
 
 
 D05E = Template("D05E", "D", "dev", "ids", "question", D05.paraphrases, D05.plan, d05e_sample, d05e_gold,

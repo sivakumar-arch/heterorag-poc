@@ -84,7 +84,7 @@ from collections import Counter
 
 from .catalogue_d import _askers_by_tag, _badge_holders, _questions_by_user, _reputation
 from .catalogue_n1 import _TOKEN_ANY_CASE, BODY_MIN_LOWER, EXCLUDED_WORDS, TitleGuard, _indexable, clean_body
-from .questions import MAX_SET, Bind, Ctx, Gold, Step, Template, id_hash
+from .questions import MAX_SET, Bind, Ctx, Gold, Step, Template, alternatives, id_hash
 
 S1_RANKS = (2, 5, 10, 20)
 S1_MIN_NUMBER = 1            # Batch 104b
@@ -337,14 +337,7 @@ def _askers_of(c: Ctx, questions) -> set[int]:
 
 # ---------------------------------------------------------------- alternative readings (Batch 110)
 
-def alternatives(sets: dict[str, set], main: set, counts: bool = False) -> dict[str, dict]:
-    """The ``alt_golds`` and ``alt_differs`` fields of a question record (v1.8 items 75, 78 to 81). Each alternative
-    reading's gold is the sorted set of items it would return or, for a count question (``counts``), the sorted
-    set of items it would count together with that count: count questions are matched on sets, never on numbers.
-    ``alt_differs`` says whether each alternative set differs from the main gold's set; one that does not can never
-    turn a silent case into an ambiguity case."""
-    golds = {k: ({"count": len(v), "set": sorted(v)} if counts else sorted(v)) for k, v in sets.items()}
-    return {"alt_golds": golds, "alt_differs": {k: set(v) != set(main) for k, v in sets.items()}}
+# ``alternatives`` moved to questions.py in Batch 120 (D05 and D05E use it too); imported above.
 
 
 def _iso(d: str) -> datetime:

@@ -147,12 +147,23 @@ def es_answer_body_has_substring(word: str) -> str:
         {"wildcard": {"body": {"value": pattern}}}]}}})
 
 
+def es_title_has_substring(word: str) -> str:
+    """Questions having a title token that contains the word (Batch 120): a wildcard on the analysed title field,
+    whose tokens are the shared analyzer's, lower-cased and not stemmed."""
+    pattern = "*" + str(word).lower().replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?") + "*"
+    return json.dumps({"query": {"bool": {"filter": [
+        {"term": {"doc_type": "question"}},
+        {"wildcard": {"title": {"value": pattern}}}]}}})
+
+
 ALTERNATIVE_QUERIES: dict[str, dict[str, Callable[[dict], dict[str, str]]]] = {
     "H1": {"awarded_before_year": lambda p: {**QUERIES["H1"](p), "a": _holders_before(
                p["badge"], f"{int(p['year']):04d}-01-01 00:00:00")},
            "awarded_by_end_of_year": lambda p: {**QUERIES["H1"](p), "a": _holders_before(
                p["badge"], f"{int(p['year']) + 1:04d}-01-01 00:00:00")}},
     "H3": {"substring": lambda p: {**QUERIES["H3"](p), "a": es_answer_body_has_substring(p["word"])}},
+    "D05": {"substring": lambda p: {**QUERIES["D05"](p), "b": es_title_has_substring(p["word"])}},
+    "D05E": {"substring": lambda p: {**QUERIES["D05"](p), "b": es_title_has_substring(p["word"])}},
 }
 
 

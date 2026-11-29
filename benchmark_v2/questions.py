@@ -47,7 +47,10 @@ from . import union
 T_INDEPENDENT = 200      # decision D12: largest independent sub-result for class P
 H_BENCH = 10_000         # hard cap on the rows of one retrieve step (benchmark setting)
 MAX_SET = 50             # decision D15: largest identifier-set answer
-GENERATOR_VERSION = "2.6"      # 2.6: records carry ``variant`` (the wording used) and, for H1, H2 and H3, ``alt_golds`` and
+GENERATOR_VERSION = "2.7"      # 2.7: D05 and D05E records carry ``alt_golds["substring"]`` and ``alt_differs`` (Batch 120,
+                               #      decision of 2026-11-29: a title token that contains the word, the H3 definition);
+                               #      no question id, text, parameter, plan, main gold or draw changes
+                               # 2.6: records carry ``variant`` (the wording used) and, for H1, H2 and H3, ``alt_golds`` and
                                #      ``alt_differs`` (Batch 110; H2's ``gold_exclusive`` moved into ``alt_golds``); no
                                #      question id, text, parameter, plan or main gold changes
                                # 2.5: S2 wordings 1 and 3 revised after the outside wording check (Batch 108); no other
@@ -218,6 +221,20 @@ class Ctx:
             return {w: sorted(s) for w, s in post.items()}
         return self.cached("title_postings", build)
 
+    def title_tokens(self) -> dict[int, frozenset[str]]:
+        """question id -> every token of its title under ``union.tokens`` (no length or stop-word filter), for the
+        substring reading of D05 and D05E (Batch 120)."""
+        def build():
+            return {pid: frozenset(union.tokens(title)) for pid, title in self.db.execute(
+                "SELECT post_id, title FROM v_question_docs")}
+        return self.cached("title_tokens", build)
+
+    def title_substring(self, members, word: str) -> set[int]:
+        """The members whose title has a token that contains the word (the H3 definition, v1.8 item 79). Always a
+        superset of the whole-token members."""
+        w, toks = word.lower(), self.title_tokens()
+        return {q for q in members if any(w in t for t in toks.get(q, ()))}
+
     def title_words(self) -> dict[int, frozenset[str]]:
         """question id -> the indexed words of its title (inverse of ``title_postings``)."""
         def build():
@@ -287,6 +304,16 @@ def variant_of(rec: dict) -> int | None:
         return int(rec["variant"])
     texts = rec.get("paraphrases") or []
     return texts.index(rec["text"]) if rec.get("text") in texts else None
+
+
+def alternatives(sets: dict[str, set], main: set, counts: bool = False) -> dict[str, dict]:
+    """The ``alt_golds`` and ``alt_differs`` fields of a question record (v1.8 items 75, 78 to 81). Each alternative
+    reading's gold is the sorted set of items it would return or, for a count question (``counts``), the sorted
+    set of items it would count together with that count: count questions are matched on sets, never on numbers.
+    ``alt_differs`` says whether each alternative set differs from the main gold's set; one that does not can never
+    turn a silent case into an ambiguity case."""
+    golds = {k: ({"count": len(v), "set": sorted(v)} if counts else sorted(v)) for k, v in sets.items()}
+    return {"alt_golds": golds, "alt_differs": {k: set(v) != set(main) for k, v in sets.items()}}
 
 
 def alt_golds(rec: dict) -> dict:

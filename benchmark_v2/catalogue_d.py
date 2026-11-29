@@ -23,7 +23,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import Counter
 
-from .questions import MAX_SET, Bind, Ctx, Gold, Step, Template, pick
+from .questions import MAX_SET, Bind, Ctx, Gold, Step, Template, alternatives, pick
 
 
 # ---------------------------------------------------------------- shared derived structures
@@ -261,9 +261,15 @@ def d05_steps(c: Ctx, p: dict) -> dict[str, set]:
     return {"a": set(c.tagged(p["tag"])), "b": set(c.title_postings().get(p["word"], ()))}
 
 
+def d05_alternatives(c: Ctx, p: dict, main: set) -> dict:
+    """Batch 120 (decision of 2026-11-29, stored on every D05 and D05E record as for H3): the substring reading of
+    "whose title contains", the tagged questions with a title token that contains the word."""
+    return alternatives({"substring": c.title_substring(c.tagged(p["tag"]), p["word"])}, main)
+
+
 def d05_gold(c: Ctx, p: dict) -> Gold:
     g, d = set(c.tagged(p["tag"])), set(c.title_postings()[p["word"]])
-    return Gold(sorted(g & d), {"graph": len(g), "doc": len(d)})
+    return Gold(sorted(g & d), {"graph": len(g), "doc": len(d)}, extra=d05_alternatives(c, p, g & d))
 
 
 D05 = Template(
