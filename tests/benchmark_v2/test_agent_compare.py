@@ -263,3 +263,14 @@ def test_the_bootstrap_draws_from_the_case_sheet_seed(monkeypatch):
     qs = qs_from([("correct", "silent")] * 20)
     ac.paired(qs, sorted(qs), "correct")
     assert seeds == [(SHEET_SEED,)] and ac.SEED == SHEET_SEED
+
+
+def test_out_never_overwrites_an_existing_file(tmp_path, capsys):
+    """Batch 115b: --out naming an existing file (on 2026-11-29, a raw agent result file) is refused and the file
+    is left as it was."""
+    recs, prows, arows = base(tmp_path)
+    raw = tmp_path / "out.json"
+    raw.write_text('{"meta": {"arm": "python"}, "rows": ["kept"]}')
+    assert run(tmp_path, recs, prows, arows) == ac.EXIT_INPUT
+    assert "already exists" in capsys.readouterr().err
+    assert raw.read_text() == '{"meta": {"arm": "python"}, "rows": ["kept"]}'

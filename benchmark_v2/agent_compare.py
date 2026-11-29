@@ -305,8 +305,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default=MODEL)
     ap.add_argument("--allow-unrecorded-protocol", action="store_true",
                     help="accept an agent file made before Batch 114 (dev check only); what it does not record is listed")
-    ap.add_argument("--out", help="write the full result as JSON")
+    ap.add_argument("--out", help="write the full result as JSON to a new file (an existing file is refused)")
     args = ap.parse_args(argv)
+    if args.out and Path(args.out).exists():
+        # Batch 115b: on 2026-11-29 a mistyped --out overwrote two raw result files of the cp1b runs
+        print(f"refused: {args.out} already exists; --out never overwrites a file (a result file could be lost). "
+              f"Name a new file.", file=sys.stderr)
+        return EXIT_INPUT
     try:
         p_meta, p_rows = load_run(args.pipeline)
         a_meta, a_rows = load_run(args.agent)
