@@ -285,3 +285,21 @@ def test_a_step_without_a_recorded_query_is_not_probed_and_the_row_is_not_scored
     assert res["probes"] == {"sql": 1} and res["skipped"] == {} and res["no_query"] == {"other": 2}
     assert res["unscored"] == {"other": 2}
     assert [q for _, q, _, _ in clients[Store.SQL].calls] == ["SELECT id FROM users WHERE id = ANY(%(s1)s)"]
+
+
+def test_the_replay_records_each_rows_status_for_dev_pass(tmp_path):
+    """Batch 111: per-row status in the report (fired, passed, skipped, no_scope, unscored)."""
+    from benchmark_v2 import c6_replay
+    clients = {s: BindAware() for s in (Store.SQL, Store.GRAPH, Store.DOC)}
+    unbound = {"question_id": "D01-005", "outcome": "correct", "queries": {"s1": "MATCH (u:User) RETURN u.id"},
+               "executed_plan": {"steps": [{"id": "s1", "op": "retrieve", "store": "graph", "question": "q",
+                                            "output": "user"}]}}
+    rows = [_row("D01-001", "correct", "SELECT id FROM users WHERE id = ANY(%(s1)s)"),
+            _row("D01-002", "wrong", "SELECT id FROM users WHERE id = ANY(%(s1)s) OR TRUE"),
+            _row("D01-003", "abstain_unexpected", ""), {"question_id": "D01-004", "outcome": "other", "plan": None},
+            unbound]
+    res = c6_replay.replay_rows(rows, clients)
+    assert res["row_status"] == {"D01-001": "passed", "D01-002": "fired", "D01-003": "unscored",
+                                 "D01-004": "unscored", "D01-005": "no_scope"}
+    res = c6_replay.replay_rows([rows[0]], {Store.GRAPH: BindAware()})          # no client for the SQL store
+    assert res["row_status"] == {"D01-001": "skipped"}

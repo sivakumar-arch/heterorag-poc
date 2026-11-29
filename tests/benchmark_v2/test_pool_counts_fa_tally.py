@@ -98,10 +98,10 @@ def test_tally_counts_correct_rows_and_firings_by_group(tmp_path, capsys):
     other = _file(tmp_path, "u.json", {}, [_row("C-1", NEUTRAL)])
     assert fa_tally.main([hosted, ladder, other]) == 0
     out = capsys.readouterr().out
-    assert "h.json [hosted, claude-haiku-5-5]: correct 2, scored 2; fires: S 1 ['A-2']" in out
-    assert "l.json [ladder, ollama:gpt-oss:20b]: correct 2, scored 1; fires: S 0" in out
-    assert "u.json [unattributed, model not recorded]: correct 1, scored 1; fires: S 1 ['C-1']" in out
-    assert "attributed   correct 4, scored 3; S 1, R7 0, S|R7 1" in out
+    assert "h.json [hosted, claude-haiku-5-5]: correct 2, scored 2; fires: R1-R5 1 ['A-2']" in out
+    assert "l.json [ladder, ollama:gpt-oss:20b]: correct 2, scored 1; fires: R1-R5 0" in out
+    assert "u.json [unattributed, model not recorded]: correct 1, scored 1; fires: R1-R5 1 ['C-1']" in out
+    assert "attributed   correct 4, scored 3; R1-R5 1, R7 0, R1-R5|R7 1" in out
 
 
 def test_tally_reports_an_unreadable_file(tmp_path):
@@ -131,11 +131,11 @@ def test_gemma_and_smoke_are_not_in_the_ladder_or_attributed_total(tmp_path, cap
                   [_row("K-1", CLEAN), _row("K-2", CLEAN)])
     assert fa_tally.main([ladder, gemma, smoke]) == 0
     out = capsys.readouterr().out
-    assert "g.json [gemma, ollama:gemma4:31b]: correct 1, scored 1; fires: S 1 ['G-1']" in out
-    assert "  ladder       files 1, correct 1, scored 1; S 0, R7 0, S|R7 0" in out
-    assert "  gemma        files 1, correct 1, scored 1; S 1, R7 0, S|R7 1" in out
-    assert "  other-local  files 1, correct 2, scored 2; S 0, R7 0, S|R7 0" in out
-    assert "attributed   correct 1, scored 1; S 0, R7 0, S|R7 0" in out
+    assert "g.json [gemma, ollama:gemma4:31b]: correct 1, scored 1; fires: R1-R5 1 ['G-1']" in out
+    assert "  ladder       files 1, correct 1, scored 1; R1-R5 0, R7 0, R1-R5|R7 0" in out
+    assert "  gemma        files 1, correct 1, scored 1; R1-R5 1, R7 0, R1-R5|R7 1" in out
+    assert "  other-local  files 1, correct 2, scored 2; R1-R5 0, R7 0, R1-R5|R7 0" in out
+    assert "attributed   correct 1, scored 1; R1-R5 0, R7 0, R1-R5|R7 0" in out
 
 
 def test_a_file_given_twice_is_refused(tmp_path, capsys, monkeypatch):

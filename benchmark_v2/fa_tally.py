@@ -11,7 +11,7 @@ attributes the file by its translator model (the translator writes the queries t
 file and per group:
 
   * correct rows, and correct rows that could be scored (a plan and final queries are recorded);
-  * the rows on which S (R1 to R5, as replayed in October), R7, and S or R7 fire, with the question ids.
+  * the rows on which R1-R5 (labelled S before Batch 111), R7, and R1-R5 or R7 fire, with the question ids.
 
 Attribution: ``meta.translator_model`` (or ``planner_model`` when the translator is not recorded), by model name
 (Batch 101; Batch 100 grouped every ``ollama:`` model as ladder, which put the smoke model and Gemma into the
@@ -47,7 +47,7 @@ from benchmark_v2.replay_checks import outcome_class
 from heterorag.federation.semantic_checks import Signatures
 
 GROUPS = ("hosted", "ladder", "gemma", "granite", "other-local", "unattributed")
-SHOWN = ("S", "R7", "S|R7")
+SHOWN = ("R1-R5", "R7", "R1-R5|R7")      # Batch 111: the column formerly labelled "S" (D1)
 LADDER = frozenset({"ollama:gpt-oss:20b", "ollama:mistral-small3.2-nosys", "ollama:qwen3:30b-instruct"})
 
 
@@ -99,11 +99,11 @@ def tally_file(data: dict, sigs: Signatures) -> dict:
             continue
         out["correct"] += 1
         res, _ = fired(r, sigs)
-        if res.get("S") is None:
+        if res.get("R1-R5") is None:
             continue
         out["scored"] += 1
-        hits = {"S": bool(res["S"]), "R7": bool(res.get("R7"))}
-        hits["S|R7"] = hits["S"] or hits["R7"]
+        hits = {"R1-R5": bool(res["R1-R5"]), "R7": bool(res.get("R7"))}
+        hits["R1-R5|R7"] = hits["R1-R5"] or hits["R7"]
         for d in SHOWN:
             if hits[d]:
                 out["fires"][d].append(r.get("question_id"))
@@ -137,14 +137,14 @@ def main(argv: list[str] | None = None) -> int:
         fires = "; ".join(f"{d} {len(t['fires'][d])}" + (f" {t['fires'][d]}" if t["fires"][d] else "") for d in SHOWN)
         print(f"{Path(f).name} [{group}, {model or 'model not recorded'}]: correct {t['correct']}, "
               f"scored {t['scored']}; fires: {fires}")
-    print("totals (correct rows; scored; firings of S, R7, S|R7):")
+    print("totals (correct rows; scored; firings of R1-R5, R7, R1-R5|R7):")
     for g in GROUPS:
         k = totals[g]
         print(f"  {g:12s} files {k['files']}, correct {k['correct']}, scored {k['scored']}; "
-              f"S {k['S']}, R7 {k['R7']}, S|R7 {k['S|R7']}")
-    att = {x: totals["hosted"][x] + totals["ladder"][x] for x in ("correct", "scored", "S", "R7", "S|R7")}
+              f"R1-R5 {k['R1-R5']}, R7 {k['R7']}, R1-R5|R7 {k['R1-R5|R7']}")
+    att = {x: totals["hosted"][x] + totals["ladder"][x] for x in ("correct", "scored", "R1-R5", "R7", "R1-R5|R7")}
     print(f"  {'attributed':12s} correct {att['correct']}, scored {att['scored']}; "
-          f"S {att['S']}, R7 {att['R7']}, S|R7 {att['S|R7']}")
+          f"R1-R5 {att['R1-R5']}, R7 {att['R7']}, R1-R5|R7 {att['R1-R5|R7']}")
     return 0
 
 

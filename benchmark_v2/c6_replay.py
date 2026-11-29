@@ -49,15 +49,18 @@ def _plan(row: dict) -> Plan | None:
 
 def replay_rows(rows: list[dict], clients: dict) -> dict:
     """Per class: rows, rows with a firing, rows not scored (no plan or no query for an in-scope step); probes,
-    firings and skips per store; and the detail of every firing and skip."""
+    firings and skips per store; the detail of every firing and skip; and each row's status (Batch 111: fired,
+    passed, skipped, no_scope or unscored), read by ``dev_pass --c6``."""
     out = {"rows": Counter(), "fired_rows": Counter(), "unscored": Counter(), "no_query": Counter(),
-           "probes": Counter(), "fired": Counter(), "skipped": Counter(), "detail": []}
+           "probes": Counter(), "fired": Counter(), "skipped": Counter(), "detail": [], "row_status": {}}
     for r in rows:
         cls = outcome_class(r)
         out["rows"][cls] += 1
         plan, queries = _plan(r), r.get("queries") or {}
+        qid = r.get("question_id")
         if plan is None:
             out["unscored"][cls] += 1
+            out["row_status"][qid] = "unscored"
             continue
         steps = [s for s in plan.steps if c6mod.in_scope(s)]
         # Batch 107b: a step whose recorded query is missing or empty never had a final query (its translation
@@ -66,13 +69,15 @@ def replay_rows(rows: list[dict], clients: dict) -> dict:
         if any(not str(queries.get(s.id) or "").strip() for s in steps):
             out["unscored"][cls] += 1
             out["no_query"][cls] += sum(1 for s in steps if not str(queries.get(s.id) or "").strip())
+            out["row_status"][qid] = "unscored"
             continue
-        fired = False
+        fired = skipped = False
         for s in steps:
             client = clients.get(s.store)
             store = s.store.value
             out["probes"][store] += 1
             if client is None:
+                skipped = True
                 out["skipped"][store] += 1
                 out["detail"].append({"question_id": r["question_id"], "class": cls, "step": s.id, "store": store,
                                       "status": c6mod.SKIPPED, "reason": "no client for the store"})
@@ -82,11 +87,14 @@ def replay_rows(rows: list[dict], clients: dict) -> dict:
                 fired = True
                 out["fired"][store] += 1
             elif pr.status == c6mod.SKIPPED:
+                skipped = True
                 out["skipped"][store] += 1
             if pr.status in (c6mod.FIRED, c6mod.SKIPPED):
                 out["detail"].append({"question_id": r["question_id"], "class": cls, "step": s.id, "store": store,
                                       "status": pr.status, "reason": pr.reason})
         out["fired_rows"][cls] += fired
+        # Batch 111: the row's status for dev_pass (fired, passed, skipped, no step in scope, not scored)
+        out["row_status"][qid] = ("fired" if fired else "skipped" if skipped else "passed" if steps else "no_scope")
     return out
 
 
@@ -148,7 +156,7 @@ def main(argv: list[str] | None = None, clients: dict | None = None) -> int:
             ladder.append(res)
         entry = {"group": group, "model": model, "rows": _plain(res["rows"]), "fired_rows": _plain(res["fired_rows"]),
                  "unscored": _plain(res["unscored"]), "steps_without_query": _plain(res["no_query"]), "probes": _plain(res["probes"]), "fired": _plain(res["fired"]),
-                 "skipped": _plain(res["skipped"]), "detail": res["detail"]}
+                 "skipped": _plain(res["skipped"]), "detail": res["detail"], "row_status": res["row_status"]}
         report["files"][f] = entry
         print(f"{f}: {model or '?'} ({group}{', in the rule' if group == 'ladder' else ', beside the rule'})")
         print(f"    rows {entry['rows']}; rows with a firing {entry['fired_rows']}; not scored {entry['unscored']} "
