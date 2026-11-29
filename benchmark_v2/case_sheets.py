@@ -21,6 +21,15 @@ or any output of the semantic checks. Result files made with the checks on are r
 chosen under the checks, so a sheet from them would carry the checks' effect. Cases are shuffled with the seed and
 numbered anew, so the order does not leak the model or the template.
 
+Agent result files (``agent_baseline``) are read too (Batch 115), and their silent cases are mixed into the same random
+order. An agent sheet shows the question, the plan of the answer key, every query and every piece of code the agent
+ran, in order, and the answer next to the correct answer; it does not show the agent's reply text, tool errors or
+results, the model or the file. A reader will still recognise an agent sheet (there is no system plan); agent cases
+are judged for oracle errors (with a reference query) and ambiguity (mechanical) only, so recognising the system cannot
+change either outcome (section 6). The key records which system each case came from. A case is silent by the
+pipeline's rule (``run_slice.classify``): for an agent row its ``outcome_classify`` (Batch 114), for an older agent
+file the agent's own outcome.
+
 A ``wording`` sheet shows only the question and the correct answer, once per question, silent and correct cases
 mixed (``--correct N`` adds N random correct ones), so that the reader cannot tell which questions went wrong.
 """
@@ -118,6 +127,61 @@ def answer_block(row: dict, rec: dict) -> list[str]:
     return lines
 
 
+TOOL_NAME = {"sql": STORE_NAME["sql"], "cypher": STORE_NAME["graph"], "es": STORE_NAME["doc"],
+             "python": "code (Python, which can call all three cabinets)"}
+
+
+def is_agent(row: dict) -> bool:
+    """A row of ``agent_baseline``: it carries the agent arm and no system plan."""
+    return "arm" in row and "plan" not in row
+
+
+def outcome_of(row: dict) -> str:
+    """The outcome by the pipeline's rule: an agent row's ``outcome_classify`` when it has one (Batch 114)."""
+    return row.get("outcome_classify") or row["outcome"]
+
+
+def agent_queries(row: dict) -> list[tuple[str, str, bool]]:
+    """(tool, the query or code, whether it is known to be cut) for every store or code call of an agent row, in
+    order. Files made before Batch 115 keep only the first 600 characters of a call."""
+    out = []
+    for e in row.get("transcript") or []:
+        tool = e.get("tool")
+        if tool not in TOOL_NAME:
+            continue
+        full = e.get("input_full")
+        inp, cut = full, False
+        if inp is None:
+            try:
+                inp = json.loads(e.get("input") or "")
+            except ValueError:
+                inp, cut = e.get("input") or "", True
+        if isinstance(inp, dict):
+            text = (inp.get("code") if tool == "python" else
+                    json.dumps(inp.get("body"), sort_keys=True) if tool == "es" else inp.get("query"))
+            text = str(text if text is not None else json.dumps(inp, sort_keys=True))
+        else:
+            text = str(inp)
+        out.append((tool, text, cut))
+    return out
+
+
+def agent_sheet(cid: str, row: dict, rec: dict) -> str:
+    lines = [f"## Case {cid}", "", f"**Question:** {row.get('text') or rec.get('text')}", "",
+             "**Plan of the answer key:**", *render_plan(rec.get("plan")), "",
+             "**What the system ran, in order:**"]
+    calls = agent_queries(row)
+    if not calls:
+        lines.append("(no query recorded)")
+    for i, (tool, text, cut) in enumerate(calls, 1):
+        body = text if tool == "python" else " ".join(text.split())
+        lines += [f"* Call {i}: {TOOL_NAME[tool]}" + ("  (only the first 600 characters are recorded)" if cut else ""),
+                  "", "  ```", *["  " + x for x in body.splitlines() or [""]], "  ```"]
+    shown = {**row, "guarantee": "exact", "answer_type": rec.get("answer_type")}
+    lines += ["", "**Answer:**", "", *["    " + x for x in answer_block(shown, rec)], ""]
+    return "\n".join(lines)
+
+
 def classify_sheet(cid: str, row: dict, rec: dict) -> str:
     lines = [f"## Case {cid}", "", f"**Question:** {row.get('text') or rec.get('text')}", "",
              "**Plan of the answer key:**", *render_plan(row.get("gold_plan") or rec.get("plan")), "",
@@ -136,7 +200,7 @@ def wording_sheet(cid: str, rec: dict) -> str:
 def build(files: list[str], questions: dict[str, dict], kind: str, correct: int, seed: int):
     rows = load_rows(files)
     rng = random.Random(seed)
-    silent = [(f, r) for f, r in rows if group(r["outcome"]) == "silent" and r["question_id"] in questions]
+    silent = [(f, r) for f, r in rows if group(outcome_of(r)) == "silent" and r["question_id"] in questions]
     if kind == "classify":
         cases = silent
     else:
@@ -145,7 +209,7 @@ def build(files: list[str], questions: dict[str, dict], kind: str, correct: int,
             if r["question_id"] not in seen:
                 seen.add(r["question_id"])
                 cases.append((f, r))
-        pool = [(f, r) for f, r in rows if r["outcome"] == "correct" and r["question_id"] in questions
+        pool = [(f, r) for f, r in rows if outcome_of(r) == "correct" and r["question_id"] in questions
                 and r["question_id"] not in seen]
         by_q = {}
         for f, r in pool:
@@ -158,8 +222,12 @@ def build(files: list[str], questions: dict[str, dict], kind: str, correct: int,
     for i, (f, r) in enumerate(cases, 1):
         cid = f"{prefix}{i:03d}"
         rec = questions[r["question_id"]]
-        sheets.append(classify_sheet(cid, r, rec) if kind == "classify" else wording_sheet(cid, rec))
-        key[cid] = {"file": f, "question_id": r["question_id"], "outcome": r["outcome"], "template": r.get("template")}
+        if kind == "classify":
+            sheets.append(agent_sheet(cid, r, rec) if is_agent(r) else classify_sheet(cid, r, rec))
+        else:
+            sheets.append(wording_sheet(cid, rec))
+        key[cid] = {"file": f, "question_id": r["question_id"], "outcome": outcome_of(r), "template": r.get("template"),
+                    "system": "agent" if is_agent(r) else "pipeline"}
     return sheets, key
 
 

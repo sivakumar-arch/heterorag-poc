@@ -713,6 +713,7 @@ def run_agent(question: str, llm: AgentLLM, stores: Stores, system: str, tools: 
             res.tool_errors += err
             cut = "truncated" in out[-80:]
             res.transcript.append({"tool": c.name, "input": _brief(c.input, 600),
+                                   "input_full": dict(c.input),           # the whole query or code, for the case sheets (Batch 115)
                                    "result": _brief(out, 600 if err else 300), "error": err,
                                    "chars": len(out), "cut": cut, **seen})
             results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
