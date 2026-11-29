@@ -16,10 +16,11 @@ S1  questions marked as duplicates of a question tagged TAG with a score of at l
     rank). Stratum = rank; quota 8, 8, 7, 7 for ranks 2, 5, 10, 20 (of 30), and a shortfall of rank 20 is filled
     from rank 10 and recorded (decision of 2026-11-26, second round).
 S2  users who asked a question tagged TAG_A and have never asked one tagged TAG_B (authors' wording, checked by
-    the collaborator who wrote H1 to H4; wordings 1 and 3 revised after her check and confirmed by her, 2026-11-28, generator 2.5): both asker
+    the collaborator who wrote H1 to H4 and by an unrelated reader; wordings 1 and 3 revised after the first check
+    and confirmed on re-check, 2026-11-28, generator 2.5): both asker
     sets within H, the sets overlap, 1 to 50 users remain. TAG_B among the 40 largest tags with at most H askers,
     as in the Batch 97 pilot.
-H2  questions tagged TAG with the word WORD in the title or an accepted answer (the collaborator who wrote H1 to H4's wording, v1.2,
+H2  questions tagged TAG with the word WORD in the title or an accepted answer (the collaborator's wording, v1.2,
     verbatim). Gold plan in the conditions-kept-together form (A3): (tagged and word) union (tagged with an
     accepted answer). Selection rule (v1.5, restored): the word contributes at least 3 questions outside the
     accepted-answer part and the accepted-answer part at least 3 outside the word part. The exclusive-reading gold
@@ -28,7 +29,7 @@ H2  questions tagged TAG with the word WORD in the title or an accepted answer (
     the title guard of N1 (so "regressions" is excluded for a tag containing "regression"); ``H2_EXCLUDED`` holds
     the one misspelling found in the seeded sample of 200 (read on 2026-11-26).
 
-H1  questions asked in YEAR by users who hold the badge BADGE, counted (the collaborator who wrote H1 to H4's wording, v1.2, verbatim).
+H1  questions asked in YEAR by users who hold the badge BADGE, counted (the collaborator's wording, v1.2, verbatim).
     Gold plan: SQL badge holders; graph questions they asked (bound); SQL questions of the year; intersect; count.
     Badges whose holders number 1 to H and whose holders' questions number 1 to H. Years: over-cap are the years
     with more than H questions, within-cap the others; 2009 is excluded as degenerate (decision of 2026-11-16).
@@ -38,7 +39,7 @@ H1  questions asked in YEAR by users who hold the badge BADGE, counted (the coll
     the sorted holder ids) and its band (``holder_band``: 1, 2 to 10, more than 10); at most one question per holder
     set; if badges with one holder are more than half of the accepted badges, at most half of the questions have
     one holder (in the seeded candidate order, within the year quotas).
-H3  users with a reputation under NUMBER who wrote an answer containing WORD (the collaborator who wrote H1 to H4's wording, v1.2,
+H3  users with a reputation under NUMBER who wrote an answer containing WORD (the collaborator's wording, v1.2,
     verbatim). Gold plan: document answers whose body contains the word; graph their authors (bound); SQL users
     with reputation under NUMBER; intersect. The word is chosen from cleaned answer bodies (``clean_body``: markup,
     code, TeX removed), in at least ``H3_MIN_BODIES`` answers, written in lower case in at least 90% of its
@@ -46,7 +47,7 @@ H3  users with a reputation under NUMBER who wrote an answer containing WORD (th
     raw body, as the store indexes it (raw HTML through the standard tokenizer). NUMBER is one more than the k-th
     lowest reputation among the authors (k in ``H3_RANKS``); two ranks that give the same NUMBER for one word give
     one candidate (the smaller rank). Stratum = rank; one question per word.
-H4  users who asked a question in YEAR and have cast at least NUMBER up-votes (the collaborator who wrote H1 to H4's wording, v1.2,
+H4  users who asked a question in YEAR and have cast at least NUMBER up-votes (the collaborator's wording, v1.2,
     verbatim). Gold plan: SQL questions of the year; graph their askers (bound); SQL users with at least NUMBER
     up-votes; intersect. A fixed set of 12 (decided 2026-11-16): years 2010, 2011, 2012, 2024; NUMBER the up_votes
     of the 5th, 20th and 40th highest asker of the year (askers as the graph has them, missing up_votes as 0);
