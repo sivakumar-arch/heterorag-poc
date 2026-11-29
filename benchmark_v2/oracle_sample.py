@@ -34,6 +34,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .questions import variant_of
+
 SEED = 20261128          # fixed before generation (Batch 106); recorded in the v1.8 queue
 
 OUTSIDE_2 = "second outside person"
@@ -107,7 +109,7 @@ def select_h1(recs: list[dict], rng: random.Random, notes: list[str]) -> list[di
 
 def _covers(combo: tuple[dict, ...], ranks: set, variants: set) -> tuple[int, int]:
     return (len({r["params"].get("rank") for r in combo} & ranks),
-            len({r["params"].get("variant") for r in combo} & variants))
+            len({variant_of(r) for r in combo} & variants))
 
 
 def select_h4(recs: list[dict], n: int, rng: random.Random, notes: list[str]) -> list[dict]:
@@ -125,7 +127,7 @@ def select_h4(recs: list[dict], n: int, rng: random.Random, notes: list[str]) ->
             notes.append(f"H4: year {y} has {len(by_year[y])} question(s), {per_year} wanted")
         options.append(list(itertools.combinations(by_year[y], k)))
     ranks = {r["params"].get("rank") for r in recs}
-    variants = {r["params"].get("variant") for r in recs}
+    variants = {variant_of(r) for r in recs}
     combos = [sum(c, ()) for c in itertools.product(*options)] if options else []
     if not combos:
         return []
@@ -204,7 +206,7 @@ def summary(chosen: list[dict]) -> list[str]:
         if shape == "H4":
             extra = (f"; years {dict(sorted(Counter(r['params'].get('year') for r in recs).items()))}, ranks "
                      f"{sorted({r['params'].get('rank') for r in recs})}, variants "
-                     f"{sorted({r['params'].get('variant') for r in recs})}")
+                     f"{sorted({variant_of(r) for r in recs})}")
         if shape == "H1":
             over = [r for r in recs if r.get("stratum") == "over-cap"]
             extra = f"; over-cap years {sorted(r['params'].get('year') for r in over)}"

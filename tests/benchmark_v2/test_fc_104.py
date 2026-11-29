@@ -102,7 +102,8 @@ def test_h2_gold_selection_rule_and_exclusive_reading(world, generated):
         qs, w = _tagged(db, r["params"]["tag"]), r["params"]["word"]
         word = {q for q, title in db.execute("SELECT post_id, title FROM v_question_docs") if w in union.tokens(title)}
         assert r["gold"] == sorted(qs & (word | acc))
-        assert r["gold_exclusive"] == sorted((qs & word) ^ (qs & acc))
+        assert r["alt_golds"]["exclusive"] == sorted((qs & word) ^ (qs & acc)) and "gold_exclusive" not in r
+        assert r["alt_differs"] == {"exclusive": set(r["alt_golds"]["exclusive"]) != set(r["gold"])}
         assert len((qs & word) - acc) >= 3 and len((qs & acc) - word) >= 3
 
 

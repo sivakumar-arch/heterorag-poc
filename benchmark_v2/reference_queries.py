@@ -127,6 +127,35 @@ QUERIES: dict[str, Callable[[dict], dict[str, str]]] = {
 }
 
 
+# Batch 110 (decision D3 of 2026-11-28): native queries for the alternative readings a plan can express, used by the
+# live validation as a report-only check of the stored alternative golds. Dates are compared as loaded (the loader
+# writes the dump's times into the session's time zone, as the reference query of H1 step c reads them). H1's
+# "held when asked" and H2's exclusive reading have no entry: the first no plan can express, the second is computed
+# from the parts the main H2 validation covers.
+
+def _holders_before(badge: str, cutoff: str) -> str:
+    return (f"SELECT user_id AS id FROM badges WHERE name = {sql_lit(badge)} "
+            f"GROUP BY user_id HAVING MIN(date) < {sql_lit(cutoff)}")
+
+
+def es_answer_body_has_substring(word: str) -> str:
+    """Answers having an indexed body token that contains the word (v1.8 item 79): a wildcard on the analysed
+    field, whose tokens are the standard tokenizer's, lower-cased and not stemmed."""
+    pattern = "*" + str(word).lower().replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?") + "*"
+    return json.dumps({"query": {"bool": {"filter": [
+        {"term": {"doc_type": "answer"}},
+        {"wildcard": {"body": {"value": pattern}}}]}}})
+
+
+ALTERNATIVE_QUERIES: dict[str, dict[str, Callable[[dict], dict[str, str]]]] = {
+    "H1": {"awarded_before_year": lambda p: {**QUERIES["H1"](p), "a": _holders_before(
+               p["badge"], f"{int(p['year']):04d}-01-01 00:00:00")},
+           "awarded_by_end_of_year": lambda p: {**QUERIES["H1"](p), "a": _holders_before(
+               p["badge"], f"{int(p['year']) + 1:04d}-01-01 00:00:00")}},
+    "H3": {"substring": lambda p: {**QUERIES["H3"](p), "a": es_answer_body_has_substring(p["word"])}},
+}
+
+
 def reference_queries(template_id: str, params: dict) -> dict[str, str]:
     try:
         return QUERIES[template_id](params)

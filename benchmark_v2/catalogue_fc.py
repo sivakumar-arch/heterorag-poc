@@ -23,7 +23,7 @@ H2  questions tagged TAG with the word WORD in the title or an accepted answer (
     verbatim). Gold plan in the conditions-kept-together form (A3): (tagged and word) union (tagged with an
     accepted answer). Selection rule (v1.5, restored): the word contributes at least 3 questions outside the
     accepted-answer part and the accepted-answer part at least 3 outside the word part. The exclusive-reading gold
-    is stored (``gold_exclusive``), and the gold function checks that the two forms of the plan give one set.
+    is stored (``alt_golds["exclusive"]``; ``gold_exclusive`` before generator 2.6), and the gold function checks that the two forms of the plan give one set.
     Batch 104b: the word may not be a component of the tag name (the tag split on hyphens) nor clash with one under
     the title guard of N1 (so "regressions" is excluded for a tag containing "regression"); ``H2_EXCLUDED`` holds
     the one misspelling found in the seeded sample of 200 (read on 2026-11-26).
@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import random
+from datetime import datetime
 from bisect import bisect_left
 
 from . import union
@@ -284,7 +285,7 @@ def h2_gold(c: Ctx, p: dict) -> Gold:
     merged = (qs & word) | (qs & acc_all)                # the gold plan (A3)
     exclusive = (qs & word) ^ (qs & acc_all)             # the exclusive reading of "either ... or"
     return Gold(sorted(merged), {}, steps={"a": len(qs), "b": len(word), "c": len(qs & acc_all)},
-                extra={"gold_exclusive": sorted(exclusive), "forms_agree": natural == merged})
+                extra={**alternatives({"exclusive": exclusive}, merged), "forms_agree": natural == merged})
 
 
 def h2_steps(c: Ctx, p: dict) -> dict[str, set]:
@@ -333,6 +334,55 @@ def _askers_of(c: Ctx, questions) -> set[int]:
     return {asker[q] for q in questions if q in asker}
 
 
+# ---------------------------------------------------------------- alternative readings (Batch 110)
+
+def alternatives(sets: dict[str, set], main: set, counts: bool = False) -> dict[str, dict]:
+    """The ``alt_golds`` and ``alt_differs`` fields of a question record (v1.8 items 75, 78 to 81). Each alternative
+    reading's gold is the sorted set of items it would return or, for a count question (``counts``), the sorted
+    set of items it would count together with that count: count questions are matched on sets, never on numbers.
+    ``alt_differs`` says whether each alternative set differs from the main gold's set; one that does not can never
+    turn a silent case into an ambiguity case."""
+    golds = {k: ({"count": len(v), "set": sorted(v)} if counts else sorted(v)) for k, v in sets.items()}
+    return {"alt_golds": golds, "alt_differs": {k: set(v) != set(main) for k, v in sets.items()}}
+
+
+def _iso(d: str) -> datetime:
+    return datetime.fromisoformat(d)
+
+
+def _first_award(c: Ctx) -> dict[str, dict[int, datetime]]:
+    """badge -> user -> earliest award time (the oracle's dates, UTC as recorded). A badge awarded to a user more
+    than once (bronze tag badges) counts from its earliest award (decision 1 of 2026-11-28)."""
+    def build():
+        out: dict[str, dict[int, datetime]] = {}
+        for name, uid, d in c.db.execute("SELECT name, user_id, MIN(date) FROM badges GROUP BY name, user_id"):
+            if d:
+                out.setdefault(name, {})[uid] = _iso(d)
+        return out
+    return c.cached("fc_first_award", build)
+
+
+def _question_created(c: Ctx) -> dict[int, datetime]:
+    return c.cached("fc_question_created", lambda: {
+        q: _iso(d) for q, d in c.db.execute("SELECT id, creation_date FROM v_questions") if d})
+
+
+def h1_alternatives(c: Ctx, p: dict, counted: set[int]) -> dict:
+    """H1's three alternative readings, each the set of questions of the year it would count (a subset of the
+    main counted set): (a) the asker held the badge when the question was asked (earliest award on or before the
+    question's creation time); (b) the asker was awarded the badge before 1 January of the year; (c) on or before
+    31 December of the year (before 1 January of the next). Reading (a) is a per-question date comparison across
+    the graph (owner) and SQL (dates): no plan of the pipeline can produce it."""
+    from .catalogue_d import _asker_of
+    first, created, asker = _first_award(c).get(p["badge"], {}), _question_created(c), _asker_of(c)
+    start, end = datetime(int(p["year"]), 1, 1), datetime(int(p["year"]) + 1, 1, 1)
+    held = {q for q in counted if q in created and first.get(asker.get(q), datetime.max) <= created[q]}
+    before = {q for q in counted if first.get(asker.get(q), datetime.max) < start}
+    by_end = {q for q in counted if first.get(asker.get(q), datetime.max) < end}
+    return alternatives({"held_when_asked": held, "awarded_before_year": before, "awarded_by_end_of_year": by_end},
+                        counted, counts=True)
+
+
 # ---------------------------------------------------------------- H1
 
 H1_EXCLUDED_YEARS = (2009,)
@@ -376,7 +426,8 @@ def h1_gold(c: Ctx, p: dict) -> Gold:
     holders = _badge_holders(c).get(p["badge"], set())
     qs, yq = _h1_questions(c, p["badge"]), _questions_of_year(c).get(p["year"], set())
     return Gold(len(qs & yq), {}, bound={"a": len(holders)},
-                steps={"a": len(holders), "b": len(qs), "c": len(yq)})
+                steps={"a": len(holders), "b": len(qs), "c": len(yq)},
+                extra=h1_alternatives(c, p, qs & yq))
 
 
 def h1_steps(c: Ctx, p: dict) -> dict[str, set]:
@@ -447,6 +498,27 @@ def _h3_authors(c: Ctx, word: str) -> set[int]:
     return {author[a] for a in h3_vocab(c).get(word, ()) if a in author}
 
 
+def _answer_tokens(c: Ctx) -> dict[str, frozenset[int]]:
+    """every token of every answer body under the H3 gold's tokenizer (``union.tokens`` of the raw body) ->
+    the answers that contain it. Built once, for the substring reading."""
+    def build():
+        post: dict[str, set[int]] = {}
+        for aid, body in c.rows("SELECT id, body FROM posts WHERE post_type_id = 2 AND body <> ''"):
+            for t in set(union.tokens(body or "")):
+                post.setdefault(t, set()).add(aid)
+        return {t: frozenset(v) for t, v in post.items()}
+    return c.cached("fc_answer_tokens", build)
+
+
+def h3_substring_answers(c: Ctx, word: str) -> set[int]:
+    """Answers having a token, under the H3 gold's tokenizer, that contains the word (v1.8 item 79). Always a
+    superset of the whole-word answers."""
+    def build():
+        w = word.lower()
+        return {a for t, ans in _answer_tokens(c).items() if w in t for a in ans}
+    return c.cached(f"fc_h3_substring:{word}", build)
+
+
 def h3_sample(c: Ctx, n: int) -> list[dict]:
     vocab, rep = h3_vocab(c), _reputation(c)
     words = sorted(w for w, ans in vocab.items() if len(ans) <= c.h_cap)
@@ -486,7 +558,10 @@ def h3_gold(c: Ctx, p: dict) -> Gold:
     rep = _reputation(c)
     hit = sorted(u for u in authors if rep.get(u, 0) < p["number"])
     n_c = sum(1 for r in rep.values() if r < p["number"])
-    return Gold(hit, {}, bound={"a": len(answers)}, steps={"a": len(answers), "b": len(authors), "c": n_c})
+    author = _answer_author(c)
+    sub = {author[a] for a in h3_substring_answers(c, p["word"]) if a in author}
+    return Gold(hit, {}, bound={"a": len(answers)}, steps={"a": len(answers), "b": len(authors), "c": n_c},
+                extra=alternatives({"substring": {u for u in sub if rep.get(u, 0) < p["number"]}}, set(hit)))
 
 
 def h3_steps(c: Ctx, p: dict) -> dict[str, set]:

@@ -15,7 +15,7 @@ key; the key is computed from the result row and the question record, with no re
 
 Limit, stated: the question record keeps the SIZE of each independent sub-result, not its identifiers, so the
 comparison is by size. A fault that returns the same number of wrong ids falls to `final`. The model is not in the key.
-The wording variant, (n - 1) mod 3 for question id suffix n, is printed beside it and is not in the key.
+The wording variant, read from the question record (Batch 110), is printed beside it and is not in the key.
 
 Batch 103 (approved 2026-11-26; a change to the registered definition, recorded for v1.8). Question records written
 from generator 2.3 on carry `step_sizes` and `step_hashes` by step id (the oracle's exact set of every retrieve step,
@@ -38,6 +38,8 @@ import argparse
 import json
 from collections import defaultdict
 from pathlib import Path
+
+from .questions import variant_of
 
 SILENT = ("wrong", "partial_violated")
 
@@ -65,12 +67,11 @@ def signature(plan) -> str:
                     for s in steps_of(plan))
 
 
-def wording_variant(question_id: str, qrec: dict | None = None) -> int:
-    """(n - 1) mod 3 for question id suffix n; a record that fixes its variant (H4, Batch 105) gives it directly."""
-    params = (qrec or {}).get("params") or {}
-    if "variant" in params:
-        return int(params["variant"])
-    return (int(question_id.rsplit("-", 1)[1]) - 1) % 3
+def wording_variant(question_id: str, qrec: dict | None = None) -> int | None:
+    """The question record's wording variant (``questions.variant_of``: the ``variant`` field, or the index of the
+    text among the record's paraphrases). Batch 110: no longer derived from the question id; None without a
+    record."""
+    return variant_of(qrec) if qrec else None
 
 
 def _shape(step: dict) -> tuple:
@@ -191,7 +192,7 @@ def render(pats: dict) -> str:
     for k, vs in sorted(pats.items(), key=lambda kv: -len(kv[1])):
         files = sorted({v[0].split('_')[1] if '_' in v[0] else v[0] for v in vs})
         lines.append(f"  {len(vs):3d} cases  {k[0]:4s} {k[1][:60]:60s} {k[2]:9s} files {','.join(files)}  "
-                     f"variants {sorted({v[2] for v in vs})}")
+                     f"variants {sorted({v[2] for v in vs}, key=lambda x: (x is None, x or 0))}")
     return "\n".join(lines)
 
 

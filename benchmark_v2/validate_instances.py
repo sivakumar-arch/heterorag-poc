@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Mapping
@@ -39,7 +40,7 @@ from heterorag.federation.clients import live_clients
 
 from . import union
 from .questions import oracle_fingerprint, validator_caps
-from .reference_queries import reference_queries
+from .reference_queries import ALTERNATIVE_QUERIES, reference_queries
 
 SHOW = 5          # example identifiers printed per mismatching dev instance
 
@@ -58,6 +59,7 @@ class Outcome:
     rows_read: int = 0
     examples: dict = field(default_factory=dict)
     cap_steps: list = field(default_factory=list)    # Batch 105b: steps that reached their cap (a data mismatch)
+    alt: dict = field(default_factory=dict)          # Batch 110: reading -> result of the report-only native check
 
 
 def _same_scalar(a, b) -> bool:
@@ -135,8 +137,48 @@ def validate_record(rec: dict, executor: Executor) -> Outcome:
                    examples={"got": ans.value, "gold": gold})
 
 
+def validate_alternatives(rec: dict, executor: Executor) -> dict[str, str]:
+    """Batch 110 (decision D3): each stored alternative gold that a plan can express is reproduced with native
+    queries on the stores. Report-only: never changes the record's status or its place in the clean file. The set
+    compared is the answer for a set question and the counted set (the count step's input) for a count question."""
+    out: dict[str, str] = {}
+    golds = rec.get("alt_golds") or {}
+    for name, make in sorted(ALTERNATIVE_QUERIES.get(rec["template"], {}).items()):
+        if name not in golds:
+            continue
+        want = golds[name]
+        want = set(want["set"]) if isinstance(want, dict) else set(want)
+        try:
+            plan = Plan.from_dict({"steps": rec["plan"]})
+            run = executor.run(plan, make(rec["params"]))
+        except Exception as ex:                               # report-only: recorded, never raised
+            out[name] = f"error: {type(ex).__name__}: {ex}"[:200]
+            continue
+        if any(r.cap_hit for r in run.records.values()):
+            out[name] = "cap: a step reached its cap"
+            continue
+        counts = [st for st in plan.steps if st.op.value == "count"]
+        if counts:
+            r = run.records.get(counts[0].inputs[0])
+            got = set(r.value) if r is not None and r.value is not None else None
+        else:
+            got = None if run.answer.abstained or not run.answer.exact else set(run.answer.value)
+        if got is None:
+            out[name] = "abstain"
+        elif got == want:
+            out[name] = "match"
+        else:
+            out[name] = f"mismatch: missing {len(want - got)}, extra {len(got - want)}"
+    return out
+
+
 def validate(records: list[dict], executor: Executor) -> list[Outcome]:
-    return [validate_record(r, executor) for r in records]
+    outcomes = []
+    for r in records:
+        o = validate_record(r, executor)
+        o.alt = validate_alternatives(r, executor)
+        outcomes.append(o)
+    return outcomes
 
 
 def render(outcomes: list[Outcome]) -> str:
@@ -156,6 +198,16 @@ def render(outcomes: list[Outcome]) -> str:
             what = f"missing={o.missing} extra={o.extra}" if o.status == "mismatch" else ""
             show = o.examples if o.split == "dev" else {}       # no gold values for the test split
             lines.append(f"{o.question_id:10s} {o.status:9s} {what} {o.reason[:160]} {show if show else ''}")
+    alts = Counter((o.template, name, res.split(":")[0]) for o in outcomes for name, res in o.alt.items())
+    if alts:                                       # Batch 110: report-only, outside the counts below
+        lines.append("\nalternative golds, native check (report only):")
+        for (t, name) in sorted({(t, n) for t, n, _ in alts}):
+            lines.append(f"  {t:5s} {name:24s} " + ", ".join(f"{k} {v}" for (tt, nn, k), v in sorted(alts.items())
+                                                              if (tt, nn) == (t, name)))
+        for o in outcomes:
+            for name, res in sorted(o.alt.items()):
+                if not res.startswith("match"):
+                    lines.append(f"  {o.question_id:10s} {name}: {res}")
     n = len(outcomes)
     ok = sum(1 for o in outcomes if o.status == "match")
     lines.append(f"\n{ok} of {n} instances reproduced by the stores")

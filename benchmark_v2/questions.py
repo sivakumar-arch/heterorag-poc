@@ -47,7 +47,10 @@ from . import union
 T_INDEPENDENT = 200      # decision D12: largest independent sub-result for class P
 H_BENCH = 10_000         # hard cap on the rows of one retrieve step (benchmark setting)
 MAX_SET = 50             # decision D15: largest identifier-set answer
-GENERATOR_VERSION = "2.5"      # 2.5: S2 wordings 1 and 3 revised after the outside wording check (Batch 108); no other
+GENERATOR_VERSION = "2.6"      # 2.6: records carry ``variant`` (the wording used) and, for H1, H2 and H3, ``alt_golds`` and
+                               #      ``alt_differs`` (Batch 110; H2's ``gold_exclusive`` moved into ``alt_golds``); no
+                               #      question id, text, parameter, plan or main gold changes
+                               # 2.5: S2 wordings 1 and 3 revised after the outside wording check (Batch 108); no other
                                #      template, plan, gold or draw changes
                                # 2.4: validator caps per entity from the oracle, holder sets and bands for H1,
 #   thresholds that must change the answer (Batch 105b). 2.3: step sizes and hashes in every record of a template with step sets; class F
@@ -265,6 +268,7 @@ class Report:
     restricted: int = 0              # class F: chosen instances exact only through a bind-planner restriction
     notes: dict[str, int] = field(default_factory=dict)   # sampler notes (``Ctx.notes``)
     removed: list[int] = field(default_factory=list)     # Batch 106: items removed by the threshold, per chosen
+    alt: dict[str, list[int]] = field(default_factory=dict)  # Batch 110: reading -> [differs from the main gold, chosen]
     marks: dict[str, dict] = field(default_factory=dict)  # Batch 106: stratum -> {"n": chosen, mark: count}
 
     def reject(self, why: str) -> None:
@@ -273,6 +277,37 @@ class Report:
 
 def _canonical(params: dict) -> str:
     return json.dumps(params, sort_keys=True, default=str)
+
+
+def variant_of(rec: dict) -> int | None:
+    """The wording variant of a question record: its ``variant`` field (generator 2.6 on), else the index of its
+    text among its rendered paraphrases (older records). Never derived from the question id (Batch 110). None if
+    neither is available."""
+    if rec.get("variant") is not None:
+        return int(rec["variant"])
+    texts = rec.get("paraphrases") or []
+    return texts.index(rec["text"]) if rec.get("text") in texts else None
+
+
+def alt_golds(rec: dict) -> dict:
+    """The stored alternative golds of a record, under one key. Records of generator 2.5 or earlier carry H2's
+    exclusive gold as ``gold_exclusive``; it is read as ``alt_golds["exclusive"]`` (Batch 110, the dev probe files
+    are read in place, not regenerated)."""
+    out = dict(rec.get("alt_golds") or {})
+    if "gold_exclusive" in rec and "exclusive" not in out:
+        out["exclusive"] = rec["gold_exclusive"]
+    return out
+
+
+def alt_differs(rec: dict) -> dict[str, bool]:
+    """Whether each alternative gold differs from the main gold (stored from 2.6; computed for older records)."""
+    if rec.get("alt_differs") is not None:
+        return dict(rec["alt_differs"])
+    out = {}
+    for k, v in alt_golds(rec).items():
+        alt = set(v["set"]) if isinstance(v, dict) else set(v)
+        out[k] = alt != set(rec["gold"]) if isinstance(rec.get("gold"), list) else True
+    return out
 
 
 def id_hash(ids) -> str:
@@ -497,6 +532,10 @@ def generate_template(t: Template, ctx: Ctx, per_template: int, oversample: int 
         r = removed_by_condition(t, gold)
         if r is not None:
             rep.removed.append(r)
+        for name, differs in gold.extra.get("alt_differs", {}).items():      # Batch 110
+            a = rep.alt.setdefault(name, [0, 0])
+            a[0] += bool(differs)
+            a[1] += 1
         if t.id in THRESHOLD_MARKS:
             m = rep.marks.setdefault(params.get("stratum", "all"), {"n": 0})
             m["n"] += 1
@@ -616,6 +655,7 @@ def build_records(templates: list[Template], db: sqlite3.Connection, seed: int, 
         reports.append(rep)
         for i, (params, gold) in enumerate(chosen, 1):
             texts = render(t, params)
+            variant = int(params["variant"]) if "variant" in params else (i - 1) % 3
             records.append({
                 "question_id": f"{t.id}-{i:03d}",
                 "template": t.id,
@@ -624,7 +664,8 @@ def build_records(templates: list[Template], db: sqlite3.Connection, seed: int, 
                 "stratum": params.get("stratum", "all"),
                 # Batch 105: a template that fixes the wording variant per instance (H4's rotation) sets
                 # params["variant"]; otherwise the variant follows the question number, as before.
-                "text": texts[params["variant"] if "variant" in params else (i - 1) % 3],
+                "text": texts[variant],
+                "variant": variant,            # Batch 110: the single source of the wording variant
                 "paraphrases": texts,
                 "params": {k: v for k, v in params.items() if k != "stratum"},
                 "answer_type": t.answer_type,
@@ -695,6 +736,9 @@ def render_report(reports: list[Report], requested: int) -> str:
         for st, m in sorted(r.marks.items()):          # Batch 106: NUMBER marks per stratum (H3: 2 and 102)
             lines.append(f"{'':8s} {st}: " + ", ".join(f"NUMBER = {k}: {v} of {m['n']}"
                                                       for k, v in m.items() if k != "n"))
+        if r.alt:                                    # Batch 110: alternative golds that differ from the main gold
+            lines.append(f"{'':8s} alternative gold differs from the main gold: " + ", ".join(
+                f"{k} {d} of {n}" for k, (d, n) in sorted(r.alt.items())))
         if r.notes:
             lines.append(f"{'':8s} sampler notes: {dict(sorted(r.notes.items()))}")
     return "\n".join(lines)
