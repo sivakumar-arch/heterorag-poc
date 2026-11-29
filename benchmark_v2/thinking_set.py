@@ -10,9 +10,12 @@ condition 5; decisions of 2026-11-15 and 2026-11-29).
 The run is conditional: it happens only if Gemma 4 31B with thinking off made at least one adjudicated silent error on
 a first-contact question. The trigger is mechanical. The script reads the adjudication record (the case-sheet key and
 the classify form as filled in by the adjudicator) and refuses unless it holds such a case: a case of the Gemma
-thinking-off file, on a first-contact question (strata FC-O or FC-A), whose class is not an oracle error and not
-ambiguous wording (section 6: those leave the silent set). A class left empty for a case of that file refuses too,
-because the record is then not complete.
+thinking-off file, on a first-contact question (strata FC-O or FC-A), that is neither an oracle error (the reader's
+class, which rests on a reference query) nor removed by the ambiguity rule (``ambiguity.match``: the answer equals a
+stored alternative reading). Nothing else excludes a case: the readers' class "ambiguous wording" is descriptive only
+(v1.8 item 81) and does not remove a case (Batch 116c; the same rule as ``dev_pass``, which removes ambiguity matches
+and listed oracle errors only). A class left empty for a case of that file refuses, because the record is then not
+complete.
 
 The set: every first-contact question Gemma did not answer correctly with thinking off, plus 30 of those it answered
 correctly, drawn by ``random.Random(20261115).sample`` from their ids sorted first (all of them if there are fewer
@@ -34,12 +37,13 @@ import random
 import sys
 from pathlib import Path
 
+from benchmark_v2.ambiguity import match
 from benchmark_v2.dev_pass import strata_of
 from benchmark_v2.repeat_summary import group
 
 SEED, N_CORRECT = 20261115, 30
 GEMMA = "ollama:gemma4:31b"
-NOT_SILENT_CLASSES = ("oracle error", "ambiguous wording")      # section 6: these leave the silent set
+ORACLE_ERROR = "oracle error"      # the only reader class that removes a case (section 6; Batch 116c)
 
 
 class InputError(ValueError):
@@ -78,8 +82,11 @@ def first_contact(rec: dict | None) -> bool:
     return rec is not None and "FC" in strata_of(rec)
 
 
-def trigger_cases(key_path: str, form_path: str, off_path: str, questions: dict[str, dict]) -> list[dict]:
-    """The adjudicated silent cases of the Gemma thinking-off file on first-contact questions."""
+def trigger_cases(key_path: str, form_path: str, off_path: str, questions: dict[str, dict],
+                  off_rows: list[dict]) -> list[dict]:
+    """The adjudicated silent cases of the Gemma thinking-off file on first-contact questions: not an oracle error
+    by the reader's class, not removed by ``ambiguity.match`` on the thinking-off row."""
+    by_q = {r["question_id"]: r for r in off_rows}
     key = json.loads(Path(key_path).read_text())
     with open(form_path, newline="") as fh:
         form = {r["case_id"]: r for r in csv.DictReader(fh)}
@@ -94,8 +101,14 @@ def trigger_cases(key_path: str, form_path: str, off_path: str, questions: dict[
         if not cls:
             empty.append(cid)
             continue
-        if not any(x in cls.lower() for x in NOT_SILENT_CLASSES):
-            found.append({"case_id": cid, "question_id": k["question_id"], "class": cls})
+        if ORACLE_ERROR in cls.lower():
+            continue
+        row, rec = by_q.get(k["question_id"]), questions[k["question_id"]]
+        if row is None:
+            raise InputError(f"case {cid}: question {k['question_id']} is not in {off_name}")
+        if match(row, rec) is not None:
+            continue
+        found.append({"case_id": cid, "question_id": k["question_id"], "class": cls})
     if empty:
         raise InputError(f"the adjudication record is not complete: no class for case(s) {', '.join(empty)} of {off_name}")
     if not found:
@@ -130,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         questions = load_questions(args.questions)
         rows = load_off(args.off)
-        trig = trigger_cases(args.key, args.form, args.off, questions)
+        trig = trigger_cases(args.key, args.form, args.off, questions, rows)
         s = build_set(rows, questions)
     except (InputError, OSError, KeyError, ValueError) as ex:
         print(f"refused: {ex}", file=sys.stderr)

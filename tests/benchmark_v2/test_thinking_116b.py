@@ -85,19 +85,45 @@ def test_fewer_than_30_correct_questions_are_all_taken():
 # ------------------------------------------------------------------ the trigger and the refusals
 
 def test_the_trigger_needs_an_adjudicated_silent_first_contact_case_of_the_gemma_off_file(tmp_path):
-    q = questions()
+    q, rows = questions(), off_rows()
     off = "data/w1a_gemma4_off.json"
     kp, fp = record(tmp_path, [("S1", off, "FC40", "wrong predicate"), ("S2", "data/w1a_qwen.json", "FC41", "wrong literal")])
-    assert [t["question_id"] for t in ts.trigger_cases(kp, fp, off, q)] == ["FC40"]
+    assert [t["question_id"] for t in ts.trigger_cases(kp, fp, off, q, rows)] == ["FC40"]
     for cases, needle in (
-        ([("S1", off, "FC40", "Oracle error: gold wrong"), ("S2", off, "FC41", "Other: Ambiguous wording")], "not triggered"),
+        ([("S1", off, "FC40", "Oracle error: gold wrong"), ("S2", off, "FC41", "ORACLE ERROR")], "not triggered"),
         ([("S1", off, "R1", "wrong predicate")], "not triggered"),                    # REPEAT, not first-contact
         ([("S1", "data/w1a_qwen.json", "FC40", "wrong predicate")], "not triggered"),  # another rung's file
         ([("S1", off, "FC40", "wrong predicate"), ("S2", off, "FC41", "")], "not complete"),
     ):
         kp, fp = record(tmp_path, cases)
         with pytest.raises(ts.InputError, match=needle):
-            ts.trigger_cases(kp, fp, off, q)
+            ts.trigger_cases(kp, fp, off, q, rows)
+
+
+def test_the_readers_ambiguous_wording_class_does_not_remove_a_case_from_the_trigger(tmp_path):
+    """Batch 116c: the readers' class "ambiguous wording" is descriptive only (v1.8 item 81). A case so labelled,
+    whose answer matches no stored alternative reading, still triggers the run."""
+    q, rows = questions(), off_rows()
+    off = "data/w1a_gemma4_off.json"
+    kp, fp = record(tmp_path, [("S1", off, "FC40", "Other: ambiguous wording")])
+    assert [t["question_id"] for t in ts.trigger_cases(kp, fp, off, q, rows)] == ["FC40"]
+
+
+def test_a_case_removed_by_the_ambiguity_rule_does_not_trigger(tmp_path):
+    """The mechanical rule (ambiguity.match on the thinking-off row) removes a case whatever the reader wrote."""
+    from benchmark_v2.run_slice import answer_digest
+    from heterorag.federation.answer import Answer
+    q = questions()
+    q["FC40"] = {**q["FC40"], "template": "H2", "answer_type": "ids", "gold": [1, 2, 3],
+                 "alt_golds": {"exclusive": [1, 2]}, "alt_differs": {"exclusive": True}}
+    rows = [dict(r, answer_digest=answer_digest(Answer("ids", [1, 2]))) if r["question_id"] == "FC40" else r
+            for r in off_rows()]
+    off = "data/w1a_gemma4_off.json"
+    kp, fp = record(tmp_path, [("S1", off, "FC40", "wrong predicate")])
+    with pytest.raises(ts.InputError, match="not triggered"):
+        ts.trigger_cases(kp, fp, off, q, rows)
+    rows[40]["answer_digest"] = answer_digest(Answer("ids", [1]))                  # no stored reading: it counts
+    assert [t["question_id"] for t in ts.trigger_cases(kp, fp, off, q, rows)] == ["FC40"]
 
 
 @pytest.mark.parametrize("change,needle", [
@@ -199,3 +225,13 @@ def test_the_comparison_cli_runs_end_to_end(tmp_path, capsys):
     assert tc.main(["--off", off, "--on", on, "--manifest", mp]) == 0
     out = capsys.readouterr().out
     assert "Fixed: 1 of 3" in out and "Broken: 0 of 30" in out
+
+
+def test_a_key_case_whose_question_is_not_in_the_thinking_off_file_refuses(tmp_path):
+    """The ambiguity rule needs the thinking-off row; a key that names a question the file lacks is refused."""
+    q = questions()
+    rows = [r for r in off_rows() if r["question_id"] != "FC40"]
+    off = "data/w1a_gemma4_off.json"
+    kp, fp = record(tmp_path, [("S1", off, "FC40", "wrong predicate")])
+    with pytest.raises(ts.InputError, match="FC40 is not in"):
+        ts.trigger_cases(kp, fp, off, q, rows)
