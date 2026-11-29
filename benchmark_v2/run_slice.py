@@ -79,6 +79,31 @@ def _value(ans, answer_type: str):
     return list(ans.value) if answer_type == "ranked" else (set(ans.value) if answer_type == "ids" else ans.value)
 
 
+def thinking_meta(rows: list[dict], ollama_think: str | None) -> dict:
+    """Batch 117: how many model calls of the run returned reasoning text, and how much (characters), with the
+    leak mark: thinking was set off (``HETERORAG_OLLAMA_THINK=false``) and a call still returned reasoning text.
+    A leak is recorded and reported; the run is kept, never repeated and no setting is changed because of it (Siva,
+    2026-11-29). Rows of files made before this batch carry no counts; ``thinking_recorded`` says so. The figures
+    cover the Ollama provider (reasoning text); hosted providers report thinking as tokens (``thinking_tokens``)."""
+    calls = sum(int(r.get("llm_calls") or 0) for r in rows)
+    think = sum(int(r.get("thinking_calls") or 0) for r in rows)
+    return {"llm_calls": calls, "thinking_calls": think,
+            "thinking_chars": sum(int(r.get("thinking_chars") or 0) for r in rows),
+            # a crash row keeps no usage of the calls made before the crash (as for tokens), so it is not counted
+            "thinking_recorded": all("thinking_calls" in r for r in rows if not str(r.get("reason") or "").startswith("crash:")),
+            "thinking_off_leak": str(ollama_think).lower() == "false" and think > 0}
+
+
+def thinking_line(m: dict) -> str:
+    """The setup-table figure: thinking off (no reasoning text) on X of Y calls."""
+    line = (f"thinking: off on {m['llm_calls'] - m['thinking_calls']} of {m['llm_calls']} model calls; "
+            f"{m['thinking_calls']} returned reasoning text ({m['thinking_chars']} characters)")
+    if m["thinking_off_leak"]:
+        line += ("\nWARNING: thinking was set off but some calls returned reasoning text. The run is kept and the "
+                 "leak is reported (no rerun, no setting change).")
+    return line
+
+
 def classify(answer, rec: dict) -> str:
     """Outcome of one question (spec section 7). Class N (expected abstention) is not built yet,
     so every abstention is unexpected unless the record says otherwise."""
@@ -188,6 +213,10 @@ def run_one(rec: dict, federation, plan: Plan | None = None) -> dict:
         "queries": out.queries,
         "usage": {"planner": out.planner_usage.to_dict(), "translator": out.translator_usage.to_dict()},
         "limit_stops": out.planner_usage.limit_stops + out.translator_usage.limit_stops,     # Batch 116
+        # Batch 117: model calls of the question and how many of them returned reasoning text, and how much
+        "llm_calls": out.planner_usage.calls + out.translator_usage.calls,
+        "thinking_calls": out.planner_usage.thinking_calls + out.translator_usage.thinking_calls,
+        "thinking_chars": out.planner_usage.thinking_chars + out.translator_usage.thinking_chars,
         "rows_read": int(totals.get("rows_read", 0)), "native_calls": int(totals.get("calls", 0)),
         "store_ms": round(float(totals.get("wall_ms", 0.0)), 1),
         # Batch 91: volume moved, the hard cap, and where the time went. Result files made before this batch hold
@@ -402,7 +431,8 @@ def main(argv: list[str] | None = None, federation=None, models=None) -> int:
                 "reply_bonus": os.environ.get("HETERORAG_REPLY_BONUS") or "0",
                 "providers": federation.provider_settings() if hasattr(federation, "provider_settings") else None,
                 "limit_stops": sum(int(r.get("limit_stops") or 0) for r in rows),
-                "context_refusals": sum(1 for r in rows if r.get("context_refusal"))}
+                "context_refusals": sum(1 for r in rows if r.get("context_refusal")),
+                **thinking_meta(rows, os.environ.get("HETERORAG_OLLAMA_THINK"))}
 
     if c6_control is not None and not c6_control["ok"] and not args.continue_after_c6_control_failure:
         # an existing --out (for example a run being resumed) is never overwritten: the record goes beside it
@@ -476,6 +506,7 @@ def main(argv: list[str] | None = None, federation=None, models=None) -> int:
     bad = failures(rows)
     if bad:
         print("\nnot correct:\n" + bad)
+    print("\n" + thinking_line(thinking_meta(rows, os.environ.get("HETERORAG_OLLAMA_THINK"))))
     print(f"\nmodels reported by the API: {seen or 'not available'}")
     print(f"rows written to {args.out}")
     return 0 if finished else resume.EXIT_INTERRUPTED

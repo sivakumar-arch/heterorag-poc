@@ -73,6 +73,8 @@ def load_off(path: str) -> list[dict]:
         bad.append(f"reply_bonus = {meta.get('reply_bonus')!r} (the thinking-off run keeps the registered limits)")
     if not meta.get("complete") or any(r.get("infra") for r in rows):
         bad.append("the run is not complete")
+    if meta.get("thinking_off_leak"):      # Batch 117: the run is kept and reported, but cannot be the trigger source
+        bad.append(f"thinking was set off but {meta.get('thinking_calls')} calls returned reasoning text (a leak)")
     if bad:
         raise InputError(f"{path} is not the complete Gemma 4 31B thinking-off run with the checks off: " + "; ".join(bad))
     return rows

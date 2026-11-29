@@ -47,18 +47,22 @@ class Usage:
     seconds: float = 0.0
     limit_stops: int = 0            # replies that ended at the token limit (Batch 116)
     max_prompt_tokens: int = 0      # the largest single prompt, in the provider's token count (Batch 116)
+    thinking_chars: int = 0         # characters of reasoning text returned (Batch 117)
+    thinking_calls: int = 0         # calls whose reply carried any reasoning text (Batch 117)
 
     def __add__(self, other: "Usage") -> "Usage":
         return Usage(self.calls + other.calls, self.prompt_tokens + other.prompt_tokens,
                      self.reply_tokens + other.reply_tokens,
                      self.thinking_tokens + other.thinking_tokens, self.seconds + other.seconds,
-                     self.limit_stops + other.limit_stops, max(self.max_prompt_tokens, other.max_prompt_tokens))
+                     self.limit_stops + other.limit_stops, max(self.max_prompt_tokens, other.max_prompt_tokens),
+                     self.thinking_chars + other.thinking_chars, self.thinking_calls + other.thinking_calls)
 
     def to_dict(self) -> dict:
         return {"calls": self.calls, "prompt_tokens": self.prompt_tokens,
                 "reply_tokens": self.reply_tokens, "thinking_tokens": self.thinking_tokens,
                 "seconds": round(self.seconds, 3), "limit_stops": self.limit_stops,
-                "max_prompt_tokens": self.max_prompt_tokens}
+                "max_prompt_tokens": self.max_prompt_tokens,
+                "thinking_chars": self.thinking_chars, "thinking_calls": self.thinking_calls}
 
 
 class MeteredProvider(LLMProvider):
@@ -96,7 +100,8 @@ class MeteredProvider(LLMProvider):
         t0 = time.perf_counter()
         resp: LLMResponse = self.inner.complete(prompt, max_tokens=max_tokens, temperature=temperature)
         u = Usage(1, resp.prompt_tokens, resp.reply_tokens, resp.thinking_tokens,
-                  time.perf_counter() - t0, int(getattr(resp, "hit_limit", False)), resp.prompt_tokens or 0)
+                  time.perf_counter() - t0, int(getattr(resp, "hit_limit", False)), resp.prompt_tokens or 0,
+                  int(getattr(resp, "thinking_chars", 0) or 0), int((getattr(resp, "thinking_chars", 0) or 0) > 0))
         with self._lock:
             self._total = self._total + u
             if resp.model:

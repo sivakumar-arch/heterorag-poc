@@ -78,6 +78,10 @@ class LLMResponse:
     # Why the reply ended, as the provider reports it (Ollama ``done_reason``, Anthropic ``stop_reason``);
     # empty when not reported. Batch 116.
     stop_reason: str = ""
+    # Characters of reasoning text the reply carried (Ollama's ``thinking`` field plus any ``<think>`` block in the
+    # content); 0 when there was none or the provider does not return reasoning text. Ollama reports no separate
+    # thinking token count, so this is the measure for local models. The text itself is not kept. Batch 117.
+    thinking_chars: int = 0
 
     @property
     def hit_limit(self) -> bool:
@@ -481,6 +485,19 @@ class OllamaProvider(LLMProvider):
         import re
         return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
 
+    @staticmethod
+    def inline_think_chars(text: str) -> int:
+        """Characters inside ``<think>`` blocks of a reply's content (Batch 117)."""
+        import re
+        return sum(len(m) for m in re.findall(r"<think>(.*?)</think>", text or "", flags=re.S))
+
+    @staticmethod
+    def thinking_of(response) -> str:
+        """The reasoning text Ollama returns beside the content (``message.thinking``), or ""."""
+        msg = response.get("message") if isinstance(response, dict) else getattr(response, "message", None)
+        t = msg.get("thinking") if isinstance(msg, dict) else getattr(msg, "thinking", None)
+        return t if isinstance(t, str) else ""
+
     def complete(self, prompt: str, *, max_tokens: int = 512, temperature: float = 0.0) -> LLMResponse:
         self.check_context(len(prompt), max_tokens)
         extra = {} if self.think is None else {"think": self.think}
@@ -495,6 +512,7 @@ class OllamaProvider(LLMProvider):
         reply = response.get("eval_count", 0) if isinstance(response, dict) else getattr(response, "eval_count", 0)
         done = response.get("done_reason", "") if isinstance(response, dict) else getattr(response, "done_reason", "")
         text = (text or "").strip()
+        thinking_chars = len(self.thinking_of(response)) + self.inline_think_chars(text)      # Batch 117
         if self.strip_think:
             text = self.without_think(text)
         return LLMResponse(
@@ -503,6 +521,7 @@ class OllamaProvider(LLMProvider):
             reply_tokens  = reply or 0,
             model         = self.model,
             stop_reason   = str(done or ""),
+            thinking_chars= thinking_chars,
         )
 
 
@@ -535,7 +554,7 @@ class LLMUsageMeter:
     """Thread-safe process-wide counters. Use snapshot()/delta() around a run."""
 
     _FIELDS = ("calls", "retries", "failures", "prompt_tokens", "reply_tokens",
-               "thinking_tokens", "llm_ms", "retry_wait_ms")
+               "thinking_tokens", "thinking_chars", "llm_ms", "retry_wait_ms")
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -646,6 +665,7 @@ class RetryingProvider(LLMProvider):
                 prompt_tokens=resp.prompt_tokens,
                 reply_tokens=resp.reply_tokens,
                 thinking_tokens=getattr(resp, "thinking_tokens", 0),
+                thinking_chars=getattr(resp, "thinking_chars", 0),
             )
             return resp
 

@@ -166,6 +166,11 @@ def agent_queries(row: dict) -> list[tuple[str, str, bool]]:
     return out
 
 
+# Batch 117 (Siva, 2026-11-29): an agent gives no guarantee label. Its answer is scored as a complete answer
+# (agent_baseline.as_answer), but the sheet does not show a label the agent never chose.
+AGENT_LABEL = "none given (the agent gives no label; its answer is scored as a complete answer)"
+
+
 def agent_sheet(cid: str, row: dict, rec: dict) -> str:
     lines = [f"## Case {cid}", "", f"**Question:** {row.get('text') or rec.get('text')}", "",
              "**Plan of the answer key:**", *render_plan(rec.get("plan")), "",
@@ -177,7 +182,7 @@ def agent_sheet(cid: str, row: dict, rec: dict) -> str:
         body = text if tool == "python" else " ".join(text.split())
         lines += [f"* Call {i}: {TOOL_NAME[tool]}" + ("  (only the first 600 characters are recorded)" if cut else ""),
                   "", "  ```", *["  " + x for x in body.splitlines() or [""]], "  ```"]
-    shown = {**row, "guarantee": "exact", "answer_type": rec.get("answer_type")}
+    shown = {**row, "guarantee": AGENT_LABEL, "answer_type": rec.get("answer_type")}
     lines += ["", "**Answer:**", "", *["    " + x for x in answer_block(shown, rec)], ""]
     return "\n".join(lines)
 
