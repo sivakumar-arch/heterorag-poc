@@ -60,6 +60,11 @@ DEFAULT_MAX_TURNS = 10
 DEFAULT_MAX_TOKENS = 4096     # a reply is not cut off in the middle of a tool call or of python code
 
 ARMS = ("plain", "python")
+# The Python arm's system prompt and tool definitions at the defaults, as SHA-256 of the prompt text and of the tool
+# list in sorted-key JSON. Equal to those of commit 6371669, from which the cp1b Python agent runs were made (checked
+# 2026-11-29); the registered agent arm runs under them (decision 10 of 2026-11-15) and a test pins them (Batch 114).
+CP1B_PYTHON_ARM = {"system_prompt_sha256": "db601ea7bb755c2a7e9cffc679e886c3b4f5b5bf96fbac7479caa51bb7182a92",
+                   "tools_sha256": "137cb6cd060c30804d7048260c763a696bf08489115e4e1e0f17b8cc74e45473"}
 
 
 # ----------------------------------------------------------------------------- stores
@@ -354,6 +359,10 @@ class AnthropicAgent:
                                          timeout=float(os.environ.get("HETERORAG_API_TIMEOUT", "180")))
         self._client, self._retries = client, retries
         self.models_seen: set[str] = set()
+        self.sampling_modes: set[str] = set()
+
+    def sampling_sent(self) -> str:
+        return _sampling_sent(self)
 
     def turn(self, system: str, messages: list[dict], tools: list[dict], max_tokens: int) -> Turn:
         from heterorag.llm_provider import is_retryable_error
@@ -362,6 +371,7 @@ class AnthropicAgent:
             try:
                 r = self._client.messages.create(model=self.model, max_tokens=max_tokens, system=system,
                                                  messages=messages, tools=tools)
+                self.sampling_modes.add("model_default")             # no temperature or other sampling field is sent
                 break
             except Exception as ex:
                 last = ex
@@ -382,6 +392,13 @@ class AnthropicAgent:
             self.models_seen.add(r.model)
         return Turn(content, calls, "".join(text), r.usage.input_tokens, r.usage.output_tokens,
                     time.perf_counter() - t0, getattr(r, "model", "") or "", r.stop_reason or "")
+
+
+def _sampling_sent(llm: Any) -> str:
+    """What the calls made so far carried, in the words of the pipeline's provider (``sampling_sent`` there):
+    ``model_default`` when no temperature was sent, ``none`` before any call."""
+    modes = getattr(llm, "sampling_modes", None) or set()
+    return "+".join(sorted(modes)) if modes else "none"
 
 
 def _get(o: Any, key: str, default: Any = None) -> Any:
@@ -420,6 +437,10 @@ class OllamaAgent:
         self.models_seen: set[str] = set()
         self.stats = {"arguments_as_text": 0, "values_as_text": 0, "unreadable_arguments": 0}
         self._ids = 0
+        self.sampling_modes: set[str] = set()
+
+    def sampling_sent(self) -> str:
+        return _sampling_sent(self)
 
     # -- conversion
 
@@ -494,6 +515,7 @@ class OllamaAgent:
                 extra = {} if self.think is None else {"think": self.think}
                 r = self._client.chat(model=self.model, messages=msgs, tools=self.to_tools(tools),
                                       options={"num_predict": max_tokens, "num_ctx": self.num_ctx}, **extra)
+                self.sampling_modes.add("model_default")             # the options carry no temperature
                 break
             except Exception as ex:
                 last = ex
@@ -744,6 +766,82 @@ def score(rec: dict, res: AgentResult) -> dict:
     return out
 
 
+# ----------------------------------------------------------------------------- the answer in the pipeline's terms (Batch 114)
+
+_INT = re.compile(r"-?(0|[1-9][0-9]*)")
+
+
+def canonical(v: Any) -> Any:
+    """One answer item as the stores give it: an integral number or a string of digits becomes an int, any other
+    value its stripped text. The stores return integer ids, so an agent that writes "123" or 123.0 names the same item."""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v) if v.is_integer() else v
+    t = v.strip() if isinstance(v, str) else json.dumps(v, sort_keys=True, default=str)
+    return int(t) if _INT.fullmatch(t) else t
+
+
+def repeats(res: AgentResult) -> int:
+    """How many items of a set or ranked answer repeat an earlier item (after ``canonical``)."""
+    if not res.answered or res.kind not in ("set", "ranked"):
+        return 0
+    items = [canonical(v) for v in res.values]
+    return len(items) - len({json.dumps(x) for x in items})
+
+
+def as_answer(res: AgentResult, answer_type: str | None = None):
+    """The agent's answer as a pipeline ``Answer`` labelled EXACT (an agent gives no partial label), so that
+    ``run_slice.classify`` and ``run_slice.answer_digest`` apply to it unchanged.
+
+    A set becomes the sorted set of its distinct items (set semantics: a repeated item names the same item once);
+    a ranked list keeps its order and its repeats; a number is a scalar. No answer and an abstention become an
+    abstention. When ``answer_type`` (the question's) is given, a set answer to a ranked question is read as a
+    ranked list in the order given, as the agent's own scorer reads it; an answer of any other kind than the
+    question's type, or a number that is missing, is returned as None (wrong under both scorers)."""
+    from heterorag.federation.answer import Answer, Guarantee
+    if not res.answered:
+        return Answer("abstain", None, Guarantee.NONE, reason=f"no_answer: {res.stop}")
+    if res.kind == "abstain":
+        return Answer("abstain", None, Guarantee.NONE, reason=res.reason)
+    items = [canonical(v) for v in res.values]
+    if res.kind == "ranked" or (res.kind == "set" and answer_type == "ranked"):
+        a = Answer("ranked", items, Guarantee.EXACT)
+    elif res.kind == "set":
+        uniq = {json.dumps(x): x for x in items}
+        a = Answer("ids", sorted(uniq.values(), key=str), Guarantee.EXACT)
+    elif res.kind == "number" and isinstance(res.number, (int, float)) and not isinstance(res.number, bool):
+        a = Answer("scalar", canonical(res.number), Guarantee.EXACT)
+    else:
+        return None
+    if answer_type is not None and a.type != {"ids": "ids", "ranked": "ranked", "scalar": "scalar"}.get(answer_type):
+        return None
+    return a
+
+
+def answer_digest(res: AgentResult) -> dict:
+    """``run_slice.answer_digest`` of the answer: type, size, SHA-1 of the items and the first 20 (a set on its
+    distinct items), so that the ambiguity rule and the case sheets read agent rows as they read pipeline rows."""
+    from benchmark_v2.run_slice import answer_digest as pipeline_digest
+    a = as_answer(res)
+    if a is None:
+        return {"type": "invalid", "kind": res.kind}
+    return pipeline_digest(a)
+
+
+def classify_as_pipeline(rec: dict, res: AgentResult) -> str:
+    """The outcome ``run_slice.classify`` gives the agent's answer (set semantics). It differs from ``score`` in
+    two ways only, both stated in tests/benchmark_v2/test_agent_scorer_agreement.py: a set answer that repeats an
+    item is correct here when its distinct items are the gold set (``score``: wrong), and a number must equal the
+    gold exactly (``score`` accepts a difference up to 1e-9). No answer is an unexpected abstention here
+    (``score``: no_answer); both are abstentions."""
+    from benchmark_v2.run_slice import classify
+    a = as_answer(res, rec["answer_type"])
+    return "wrong" if a is None else classify(a, rec)
+
+
 # ----------------------------------------------------------------------------- one question, report
 
 def run_one(rec: dict, llm: AgentLLM, stores: Stores, system: str, tools: list[dict], *, arm: str,
@@ -757,6 +855,8 @@ def run_one(rec: dict, llm: AgentLLM, stores: Stores, system: str, tools: list[d
     row = {"question_id": rec["question_id"], "template": rec["template"], "class": rec.get("class"),
            "split": rec["split"], "stratum": rec.get("stratum"), "text": rec["text"], "arm": arm,
            **score(rec, res),
+           "outcome_classify": classify_as_pipeline(rec, res), "answer_digest": answer_digest(res),
+           "answer_repeats": repeats(res),
            "answer_kind": res.kind, "answer_source": res.source if res.answered else None,
            "stop": res.stop, "reason": res.reason, "turns": res.turns,
            "tool_calls": res.tool_calls, "tool_errors": res.tool_errors,
@@ -805,6 +905,47 @@ def summarise(rows: list[dict]) -> str:
                      f"correct among them: {sum(1 for r in txt if r['outcome'] == 'correct')} "
                      f"(under the default protocol all {len(txt)} count as no_answer)")
     return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------------- the protocol of a run (Batch 114)
+
+def sha256_text(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def tools_sha256(tools: list[dict]) -> str:
+    return sha256_text(json.dumps(tools, sort_keys=True))
+
+
+def protocol(args, llm, system: str, tools: list[dict]) -> dict:
+    """Everything that decides how a question is run and scored, written in the result file's metadata. A file is
+    resumed only under the same protocol (``protocol_clash``)."""
+    return {"model": getattr(llm, "model", None), "arm": args.arm, "cap": args.cap, "max_turns": args.max_turns,
+            "show_rows": args.show_rows, "show_chars": args.show_chars, "accept_text_final": args.accept_text_final,
+            "max_tokens": DEFAULT_MAX_TOKENS, "python_seconds": PYTHON_SECONDS,
+            "system_prompt_sha256": sha256_text(system), "tools_sha256": tools_sha256(tools)}
+
+
+PROTOCOL_KEYS = ("model", "arm", "cap", "max_turns", "show_rows", "show_chars", "accept_text_final", "max_tokens",
+                 "python_seconds", "system_prompt_sha256", "tools_sha256")
+
+
+def protocol_clash(had: Mapping, now: Mapping) -> str:
+    """The settings in which a file's metadata differs from this run, as text; empty when none does. A setting the
+    file does not record is not compared (files made before Batch 114 record fewer), except ``accept_text_final``,
+    whose absence means off: every file made before it was run with the reply text not read as an answer."""
+    diff = []
+    for k in PROTOCOL_KEYS:
+        if k == "accept_text_final":
+            was = bool(had.get(k, False))
+        elif k in had:
+            was = had[k]
+        else:
+            continue
+        if was != now.get(k):
+            diff.append(f"{k}={was!r} in the file, {now.get(k)!r} now")
+    return "; ".join(diff)
 
 
 # ----------------------------------------------------------------------------- main
@@ -866,15 +1007,16 @@ def main(argv: list[str] | None = None, llm: AgentLLM | None = None, stores: Sto
     print(f"agent model: {getattr(llm, 'model', '?')}   arm: {args.arm}   questions: {len(recs)}   "
           f"max turns: {args.max_turns}   cap: {args.cap}   shown: {args.show_rows} rows / {args.show_chars} chars", flush=True)
 
+    proto = protocol(args, llm, system, tools)
     if args.resume and Path(args.out).exists():
         try:
-            was = bool(json.loads(Path(args.out).read_text()).get("meta", {}).get("accept_text_final", False))
+            had = json.loads(Path(args.out).read_text()).get("meta", {})
         except ValueError:
-            was = args.accept_text_final
-        if was != args.accept_text_final:
-            print(f"refusing to resume {args.out}: it was written with accept_text_final={was} and this run has "
-                  f"{args.accept_text_final}. Rows scored under two protocols must not share a file; use another --out.",
-                  file=sys.stderr)
+            had = {}
+        clash = protocol_clash(had, proto)
+        if clash:
+            print(f"refusing to resume {args.out}: it was written under another protocol ({clash}). Rows run under "
+                  f"two protocols must not share a file; use another --out.", file=sys.stderr)
             return resume.EXIT_SETUP
     done = resume.load(args.out) if args.resume else {}
     done, dropped, refusal = resume.screen(done, args.out, args.rerun_setup_failures)
@@ -892,9 +1034,8 @@ def main(argv: list[str] | None = None, llm: AgentLLM | None = None, stores: Sto
         sdk = None
 
     def make_meta(rows):
-        return {"model": getattr(llm, "model", None), "models_returned": sorted(getattr(llm, "models_seen", []) or []),
-                "arm": args.arm, "cap": args.cap, "max_turns": args.max_turns, "show_rows": args.show_rows,
-                "show_chars": args.show_chars, "anthropic_sdk": sdk, "accept_text_final": args.accept_text_final,
+        return {**proto, "models_returned": sorted(getattr(llm, "models_seen", []) or []),
+                "sampling_sent": _sampling_sent(llm), "anthropic_sdk": sdk,
                 "ollama_think": os.environ.get("HETERORAG_OLLAMA_THINK"),
                 "agent_stats": getattr(llm, "stats", None),
                 "agent_stats_scope": "the last process only; the counters of each question are in its row (adapter)",
@@ -912,7 +1053,9 @@ def main(argv: list[str] | None = None, llm: AgentLLM | None = None, stores: Sto
         except Exception as ex:
             row = {"question_id": rec["question_id"], "template": rec["template"], "class": rec.get("class"),
                    "split": rec["split"], "stratum": rec.get("stratum"), "text": rec["text"], "arm": args.arm,
-                   "outcome": "no_answer", "precision": None, "recall": None, "f1": None, "answer_kind": None,
+                   "outcome": "no_answer", "precision": None, "recall": None, "f1": None,
+                   "outcome_classify": "abstain_unexpected", "answer_digest": {"type": "abstain", "reason": "crash"},
+                   "answer_repeats": 0, "answer_kind": None,
                    "stop": "error", "reason": f"crash: {type(ex).__name__}: {ex}", "turns": 0, "tool_calls": 0,
                    "tool_errors": 0, "usage": {"prompt_tokens": 0, "reply_tokens": 0, "calls": 0, "seconds": 0.0},
                    "rows_read": 0, "store_ms": 0.0, "total_s": 0.0}

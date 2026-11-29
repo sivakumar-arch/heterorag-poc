@@ -159,6 +159,7 @@ def test_agent_run_resumes_to_completion(tmp_path):
     out, q = tmp_path / "a.json", agent_questions(tmp_path, 2)
     ab.main(["--questions", q, "--out", str(out), "--resume"], llm=Down(), stores=Stores(), desc=DESCRIPTORS)
     llm = Scripted([T(final_set(1)), T(final_set(1))])
+    llm.model = "m"                     # the same model as the interrupted run (Batch 114: a resume keeps the protocol)
     code = ab.main(["--questions", q, "--out", str(out), "--resume"], llm=llm, stores=Stores(), desc=DESCRIPTORS)
     assert code == 0
     data = json.loads(out.read_text())
@@ -229,6 +230,7 @@ def test_the_stop_keeps_earlier_good_rows_and_a_rerun_with_a_working_model_compl
                    desc=DESCRIPTORS) == resume.EXIT_SETUP
     assert [r["question_id"] for r in json.loads(out.read_text())["rows"]] == ["D05-0"]
     llm = Scripted([T(final_set(1)) for _ in range(5)])
+    llm.model = "m"                     # the same model as the interrupted run (Batch 114: a resume keeps the protocol)
     assert ab.main(["--questions", q, "--out", str(out), "--resume"], llm=llm, stores=Stores(), desc=DESCRIPTORS) == 0
     data = json.loads(out.read_text())
     assert data["meta"]["complete"] is True and len(data["rows"]) == 6 and data["meta"]["resumed_rows"] == 1
@@ -284,6 +286,7 @@ def test_with_the_flag_only_the_failed_rows_are_redone_and_good_rows_are_kept(tm
     good = {**setup_row("D05-0"), "outcome": "correct", "stop": "answered", "turns": 3, "reason": ""}
     resume.save(str(out), {"model": "m"}, [good, setup_row("D05-1"), setup_row("D05-2")], complete=True)
     llm = Scripted([T(final_set(1)), T(final_set(1))])
+    llm.model = "m"                     # the same model as the run that wrote the file (Batch 114)
     code = ab.main(["--questions", q, "--out", str(out), "--resume", "--rerun-setup-failures"], llm=llm,
                    stores=Stores(), desc=DESCRIPTORS)
     assert code == 0
