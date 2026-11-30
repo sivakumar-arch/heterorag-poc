@@ -251,3 +251,37 @@ def test_main_stops_on_a_test_split_record_in_a_dev_file(world, patched, tmp_pat
     out = tmp_path / "questions_v2_fresh.jsonl"
     assert fresh_set.main(["--oracle", str(db_path), "--out", str(out), "--dev-dir", str(d)]) == 2
     assert not out.exists()
+
+
+# ------------------------------------------------------------------ Batch 123b: the registered dev files
+
+REGISTERED_DEV_FILES = {
+    "questions_v2_dev_classD_cp1.eligible.jsonl": "9f0a0a0e1d831e114c34a01096410062c5fd178a1661aa21603fb05ae8ffaf3e",
+    "questions_v2_dev_classD_cp1.jsonl": "e39ca29483d744f9fb02bf133fc69efeb8280974ea374736d55c923887b0cd25",
+    "questions_v2_dev_classD_cp1.validated.jsonl": "9f0a0a0e1d831e114c34a01096410062c5fd178a1661aa21603fb05ae8ffaf3e",
+    "questions_v2_dev_classD_cp1b.eligible.jsonl": "6532e3691bacd6565ca328534a671a90bd38d5fc19a99cec0f8aabb301f63d9d",
+    "questions_v2_dev_classD_cp1b.final.alt.jsonl": "ae1aa88a10f0c7fa12f166a1d709e16868f06078a9917879742c714b9faad263",
+    "questions_v2_dev_classD_cp1b.final.jsonl": "c8ea4653a49cf4ef0d8626073a92ad6f470085c22030bec9acf473218c6b284f",
+    "questions_v2_dev_classD_cp1b.jsonl": "8b37a0428345876a03b0a0b6692a3b53e29d85fe2a9478120f6d38fe015b37b0",
+    "questions_v2_dev_classD_cp1b.validated.jsonl": "6532e3691bacd6565ca328534a671a90bd38d5fc19a99cec0f8aabb301f63d9d",
+    "questions_v2_dev_classD_n1probe.jsonl": "0b02b166d67e89ec6508c8ba8965a85267a8f444fefd3a100909bdb0b9178f81",
+    "questions_v2_dev_classD_n1probe2.jsonl": "9bd5f25f32686ceabca4965548a61fdb384b13d41c653e016e816827e584f62d",
+    "questions_v2_dev_classD_probe.jsonl": "206ce431f2d36f22914568484ee90ed50998a4f915c5665bcadf7d6fde320f2c",
+    "questions_v2_dev_fc_probe_h1.jsonl": "4760f1b2128a0ccef3f80272dcba3e1a7fccfb01a5b5a0ee23c41ecc203d29c8",
+    "questions_v2_dev_fc_probe_h2.jsonl": "b3c34564434430b46ca0c6b373e75926f65f183e3d340cef06a546a084853dd6",
+    "questions_v2_dev_fc_probe_h3.jsonl": "800a6c2ea1630c163e0f88367c4eff1e940c3e751833c0551aa95a2066b71412",
+    "questions_v2_dev_fc_probe_h3b.jsonl": "6abac834d9e0f2e147a92e39510ad82d13540589a0bf1c2ffa7bc27be466eedf",
+    "questions_v2_dev_fc_probe_h3top.jsonl": "091f44ef50bf75ef08fc8af629611977fa0a76e75405f39af73c25283858ac11",
+    "questions_v2_dev_fc_probe_h4p.jsonl": "17486c47b0c046bf8e389bf37b17ccdca48ef846f8e68b628f83726d4f342dc9",
+    "questions_v2_dev_fc_probe_s.jsonl": "8e94c738440c6021657cca6a3e8582b52df432b503318c4c35baa5b45d0aa967",
+    "questions_v2_dev.jsonl": "8629b0ed935186aa5c2a2f9963eeab87269d87661e8a28926fbd8e815787578c",
+    "questions_v2_dev.validated.jsonl": "8629b0ed935186aa5c2a2f9963eeab87269d87661e8a28926fbd8e815787578c",
+}
+
+
+def test_registered_dev_files_are_the_twenty_listed_on_2026_11_30():
+    assert fresh_set.DEV_FILES == REGISTERED_DEV_FILES
+    assert len(fresh_set.DEV_FILES) == 20
+    assert all(fresh_set.fnmatch.fnmatch(n, fresh_set.DEV_GLOB) for n in fresh_set.DEV_FILES)
+    assert not pool_counts.refuse_test_names(sorted(fresh_set.DEV_FILES))
+    assert all(len(h) == 64 and int(h, 16) >= 0 for h in fresh_set.DEV_FILES.values())
