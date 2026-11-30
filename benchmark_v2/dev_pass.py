@@ -483,6 +483,11 @@ def registered_outputs(pool: dict) -> dict:
     return res
 
 
+def _shown(v) -> str:
+    """A value for the printed report: "not computed" where the JSON report holds None (Batch 121, display only)."""
+    return "not computed" if v is None else str(v)
+
+
 def _ci(k: int, n: int) -> str:
     ci = exact_interval(k, n)
     return f"{k}/{n}" + ("" if ci is None else f" [{ci[0]:.3f}, {ci[1]:.3f}]")
@@ -513,16 +518,17 @@ def render_pool(title: str, pool: dict, with_l: bool) -> list[str]:
         out.append(f"  n = {reg['n']} distinct ladder patterns on FIRST-CONTACT at temperature 0, L = {reg['L']}: "
                    f"{'decidable' if reg['decidable'] else 'not decidable'}")
         if reg["table"] is not None:
-            out.append("  pattern table (no intervals):")
+            out.append("  pattern table (no intervals):" + ("" if reg["table"] else " none (no FIRST-CONTACT pattern)"))
             for t in reg["table"]:
                 out.append(f"    {t['cases']:3d} cases  {' | '.join(map(str, t['pattern']))}  fires: {', '.join(t['fires']) or 'none'}")
         tc = reg["T-c"]
-        out.append(f"  T-c at q = 5%: {tc['verdict']}; detection F {tc['detection (FC patterns)']['F']}, "
-                   f"T {tc['detection (FC patterns)']['T']}; FA_q F {tc['FA_q']['F']}, T {tc['FA_q']['T']}")
+        out.append(f"  T-c at q = 5%: {tc['verdict']}; detection F {_shown(tc['detection (FC patterns)']['F'])}, "
+                   f"T {_shown(tc['detection (FC patterns)']['T'])}; FA_q F {_shown(tc['FA_q']['F'])}, "
+                   f"T {_shown(tc['FA_q']['T'])}")
         dc = reg["discordant"]
         out.append(f"  FIRST-CONTACT patterns (descriptive): F only {dc['F only']}, T only {dc['T only']}, both "
                    f"{dc['both']}, neither {dc['neither']}; exact two-sided sign test p = "
-                   f"{dc['sign test p (two-sided, descriptive)']}")
+                   f"{_shown(dc['sign test p (two-sided, descriptive)'])}")
     return out
 
 
