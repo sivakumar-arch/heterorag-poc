@@ -287,6 +287,8 @@ class Report:
     removed: list[int] = field(default_factory=list)     # Batch 106: items removed by the threshold, per chosen
     alt: dict[str, list[int]] = field(default_factory=dict)  # Batch 110: reading -> [differs from the main gold, chosen]
     marks: dict[str, dict] = field(default_factory=dict)  # Batch 106: stratum -> {"n": chosen, mark: count}
+    passing: int = 0                 # Batch 123: distinct candidates that pass ``check_gold``
+    pool: int = 0                    # Batch 123: passing candidates left after the exclusion (all, without one)
 
     def reject(self, why: str) -> None:
         self.rejected[why] = self.rejected.get(why, 0) + 1
@@ -521,12 +523,22 @@ def check_gold(t: Template, params: dict, gold: Gold, t_ind: int = T_INDEPENDENT
     return None
 
 
-def generate_template(t: Template, ctx: Ctx, per_template: int, oversample: int = 8, progress=None):
-    """Instances for one template: oversample candidates, validate, take round-robin by stratum."""
+EXCLUDED_RULE_B = "used in dev (rule b)"
+FULL_CANDIDATES = 10**9          # Batch 123: a sample size that makes every sampler return its full candidate list
+
+
+def generate_template(t: Template, ctx: Ctx, per_template: int, oversample: int = 8, progress=None,
+                      exclude=None, full: bool = False):
+    """Instances for one template: oversample candidates, validate, take round-robin by stratum.
+
+    Batch 123 (fresh-set generation, build item 11): ``full`` samples the full candidate list, as ``pool_counts``
+    does, so the draw comes from the pool whose supply was counted; ``exclude(params)`` is true for a candidate
+    whose key was used in dev (exclusion rule (b)). It is applied after ``check_gold``, where ``pool_counts`` applies
+    it, so the pool left here equals the counted pool. The dev path (no ``exclude``, not ``full``) is unchanged."""
     rep = Report(t.id)
     say = progress or (lambda msg: None)
     say(f"{t.id}: sampling candidates")
-    candidates = t.sample(ctx, per_template * oversample)
+    candidates = t.sample(ctx, FULL_CANDIDATES if full else per_template * oversample)
     rep.notes = dict(ctx.notes)
     say(f"{t.id}: {len(candidates)} candidates, computing gold")
     seen: set[str] = set()
@@ -545,7 +557,12 @@ def generate_template(t: Template, ctx: Ctx, per_template: int, oversample: int 
         if why:
             rep.reject(why)
             continue
+        rep.passing += 1
+        if exclude is not None and exclude(params):
+            rep.reject(EXCLUDED_RULE_B)
+            continue
         by_stratum.setdefault(params.get("stratum", "all"), []).append((params, gold))
+    rep.pool = sum(len(v) for v in by_stratum.values())
     chosen = select(t, by_stratum, per_template, ctx.notes)
     rep.notes = dict(ctx.notes)
     rep.accepted = len(chosen)
@@ -670,21 +687,27 @@ def oracle_fingerprint(db: sqlite3.Connection) -> str:
     return hashlib.sha256(meta.get("files", "").encode()).hexdigest()[:16]
 
 
-def build_records(templates: list[Template], db: sqlite3.Connection, seed: int, per_template: int,
-                 t_independent: int = T_INDEPENDENT, h_cap: int = H_BENCH, progress=None):
+def build_records(templates: list[Template], db: sqlite3.Connection, seed: int, per_template: int | dict[str, int],
+                 t_independent: int = T_INDEPENDENT, h_cap: int = H_BENCH, progress=None,
+                 exclude=None, id_prefix: str = "", full: bool = False):
+    """Records and reports for the templates. Batch 123: ``per_template`` may be a count per template id;
+    ``exclude(template_id, params)`` drops candidates used in dev (rule b); ``id_prefix`` goes in front of every
+    question id (the fresh set uses "F-"); ``full`` samples full candidate lists. Defaults keep the dev behaviour."""
     fingerprint = oracle_fingerprint(db)
     records, reports = [], []
     for t in sorted(templates, key=lambda x: x.id):
         # one RNG per template, so adding a template never changes another's instances
         tseed = int(hashlib.sha256(f"{seed}:{t.id}".encode()).hexdigest()[:8], 16)
         ctx = Ctx(db, tseed, t_independent, h_cap)
-        chosen, rep = generate_template(t, ctx, per_template, progress=progress)
+        n_t = per_template[t.id] if isinstance(per_template, dict) else per_template
+        ex = (lambda p, _tid=t.id: exclude(_tid, p)) if exclude is not None else None
+        chosen, rep = generate_template(t, ctx, n_t, progress=progress, exclude=ex, full=full)
         reports.append(rep)
         for i, (params, gold) in enumerate(chosen, 1):
             texts = render(t, params)
             variant = int(params["variant"]) if "variant" in params else (i - 1) % 3
             records.append({
-                "question_id": f"{t.id}-{i:03d}",
+                "question_id": f"{id_prefix}{t.id}-{i:03d}",
                 "template": t.id,
                 "class": t.cls,
                 "split": t.split,
@@ -744,12 +767,13 @@ def step_record(s: Step, k: int | None) -> dict:
     return d
 
 
-def render_report(reports: list[Report], requested: int) -> str:
+def render_report(reports: list[Report], requested: int | dict[str, int]) -> str:
     lines = [f"{'template':8s} {'asked':>5s} {'got':>4s} {'cand':>5s}  gold size (min/med/max)   strata   rejected"]
     for r in reports:
+        asked = requested[r.template] if isinstance(requested, dict) else requested      # Batch 123: per template
         sz = (f"{min(r.sizes)}/{int(statistics.median(r.sizes))}/{max(r.sizes)}" if r.sizes else "-")
-        flag = "" if r.accepted >= requested else "   <-- SHORT"
-        lines.append(f"{r.template:8s} {requested:5d} {r.accepted:4d} {r.candidates:5d}  {sz:22s}  "
+        flag = "" if r.accepted >= asked else "   <-- SHORT"
+        lines.append(f"{r.template:8s} {asked:5d} {r.accepted:4d} {r.candidates:5d}  {sz:22s}  "
                      f"{dict(sorted(r.strata.items()))}  {r.rejected or ''}{flag}")
         if r.step_sizes:
             steps = ", ".join(f"{sid} {min(v)}/{int(statistics.median(v))}/{max(v)}"
