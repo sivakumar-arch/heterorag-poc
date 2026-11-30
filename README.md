@@ -3,7 +3,7 @@
 **Paper:** HeteroRAG: A Federated Heterogeneous Retrieval Framework for Natural Language Querying across Microservice Architectures  
 **Target venue:** IEEE Transactions on Knowledge and Data Engineering / Springer JIIS  
 **Licence:** MIT (code) · CC BY 4.0 (benchmark questions and ground truth)  
-**Data:** Stack Exchange CC BY-SA 4.0
+**Data:** Stack Exchange, CC BY-SA (2.5, 3.0 or 4.0 by the date each post was contributed)
 
 ---
 
@@ -117,6 +117,21 @@ Download three Stack Exchange communities from the [Stack Exchange data dump](ht
 - `stats.stackexchange.com` (~500 MB compressed)
 - `dba.stackexchange.com` (~200 MB compressed)
 - `datascience.stackexchange.com` (~150 MB compressed)
+
+#### Dump release used in the experiments
+
+The experiments of the pre-registered study use one community, `stats.stackexchange.com`, from the last official Stack Exchange upload to archive.org (item [`stackexchange`](https://archive.org/details/stackexchange), April 2024 release):
+
+| Field | Value |
+|---|---|
+| File | `stats.stackexchange.com.7z` |
+| Date on archive.org | 2024-04-06 23:48:52 UTC |
+| Size | 596,572,001 bytes |
+| MD5 (archive.org record) | `e26deb6c79dedb7b62e866e396b9ab02` |
+| SHA-1 (archive.org record; equal for the local copy) | `fcb12269faac89a79b7979262b9ff5da98378148` |
+| SHA-256 (local copy) | `09e73827b20d9161ee3ff3d898dffe0cd9f12c9b79ceaa5d5fea50480ba5c2de` |
+
+The file was downloaded from archive.org, not through the logged-in profile download that Stack Exchange introduced in July 2024, so that download agreement does not apply to it. The release predates the dumps from 2025-06-30 on, which community notes on archive.org report as watermarked. Check a downloaded copy with `shasum -a 1` (or `sha1sum`) against the SHA-1 above before loading it.
 
 Extract each into `data/<community>/`:
 
@@ -302,7 +317,7 @@ A paper describing this work is in preparation. A citation will be added here wh
 
 - **Code:** MIT Licence — see `LICENSE`
 - **Benchmark questions and ground truth:** CC BY 4.0
-- **Stack Exchange data:** CC BY-SA 4.0 — [stackexchange.com/legal](https://stackexchange.com/legal)
+- **Stack Exchange data:** CC BY-SA, version by contribution date (before 2011-04-08: 2.5; to 2018-05-01: 3.0; after: 4.0) — [stackexchange.com/legal](https://stackexchange.com/legal); the release used is recorded under Step 2
 
 ---
 
