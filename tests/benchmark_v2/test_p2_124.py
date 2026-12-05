@@ -411,7 +411,8 @@ def test_limited_samples_carry_a_banner(tmp_path):
     _outputs(tmp_path, {("off", 1): {"q1": "wrong"}, ("on", 1): {"q1": "correct"}})
     smp = dict(_samples(tmp_path, cases), limited=True, max_cases=2)
     s = p2_score.score(smp)
-    assert s["banner"] and "NOT the registered samples" in p2_score.render(s)
+    assert s["banner"] == ["limited to 2 case(s) of each sample per file"]
+    assert "NOT the registered samples" in p2_score.render(s)
 
 
 def test_c5_counter_puts_a_correct_row_in_b2(qfile, tmp_path):
@@ -436,3 +437,19 @@ def test_an_a_case_with_an_unstable_off_arm_is_not_turned(tmp_path):
                         ("on", 1): {"a2": "correct"}, ("on", 2): {"a2": "correct"}, ("on", 3): {"a2": "correct"}})
     (c,) = p2_score.score(_samples(tmp_path, cases, k=3))["cases"]
     assert c["off"] == "unstable" and c["on"] == "correct" and not c["turned"]
+
+
+
+def test_provider_settings_compared_only_when_the_off_file_records_them(tmp_path):
+    cases = [_a("q1")]
+    _outputs(tmp_path, {("off", 1): {"q1": "wrong"}, ("on", 1): {"q1": "correct"}},
+             meta={"off": {"providers": {"translator": {"timeout": 600}}}, "on": {"providers": {"translator": {"timeout": 600}}}})
+    s = p2_score.score(_samples(tmp_path, cases))                          # the OFF file records none
+    assert s["provider_differences"] == [] and s["providers_not_recorded"] == ["f.json"]
+    assert "record no provider settings" in p2_score.render(s)
+    smp = _samples(tmp_path, cases)
+    smp["files"]["f.json"]["setup"]["providers"] = {"translator": {"timeout": 600}}
+    _outputs(tmp_path, {("off", 1): {"q1": "wrong"}, ("on", 1): {"q1": "correct"}},
+             meta={"off": {"providers": {"translator": {"timeout": 600}}}, "on": {"providers": {"translator": {"timeout": 1800}}}})
+    s = p2_score.score(smp)
+    assert s["provider_differences"] == [str(tmp_path / "f.on.k1.json")] and s["providers_not_recorded"] == []

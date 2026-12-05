@@ -135,11 +135,14 @@ def score(samples: dict, excl_qids: set[str] = frozenset(), excl_cases: set = fr
     missing: list[str] = []
     rows_of: dict[tuple, dict[str, list]] = defaultdict(lambda: {"off": [], "on": []})
     not_for_f: set[tuple] = set()
-    reruns_all, provider_diffs = [], []
+    reruns_all, provider_diffs, provider_unrecorded = [], [], set()
     for rep in samples["replays"]:
         got, meta, reruns = resolve(rep, missing)
         reruns_all += reruns
-        if meta and meta.get("providers") != files[rep["off_file"]]["setup"].get("providers"):
+        off_providers = files[rep["off_file"]]["setup"].get("providers")
+        if off_providers is None:                        # an OFF file made before Batch 116 records no settings
+            provider_unrecorded.add(rep["off_file"])
+        elif meta and meta.get("providers") != off_providers:
             provider_diffs.append(rep["out"])
         bad_control = rep["arm"] == "on" and meta and meta.get("counts_for_F") is False
         for qid, row in got.items():
@@ -228,11 +231,13 @@ def score(samples: dict, excl_qids: set[str] = frozenset(), excl_cases: set = fr
                 unstable[(x["rung"], arm)] += 1
 
     return {
-        "banner": ([] if not samples.get("limited") else [f"limited to {samples.get('max_cases')} cases per file"])
+        "banner": ([] if not samples.get("limited")
+                   else [f"limited to {samples.get('max_cases')} case(s) of each sample per file"])
                   + ([] if not samples.get("c6_missing") else ["built without C6 firings"]),
         "n_A": len(a), "n_B2": len(b2), "excluded": [list(k) for k in excluded],
         "unreplayed": [list(k) for k in unreplayed], "missing_outputs": missing,
         "not_for_F": [list(k) for k in sorted(not_for_f)], "provider_differences": provider_diffs,
+        "providers_not_recorded": sorted(provider_unrecorded),
         "turned_patterns": [list(k) for k in turned], "harmed_patterns": [list(k) for k in harmed],
         "b": b, "c": c, "first_contact_turned": len(fc_turned), "p_one_sided": p,
         "T_a": bool(p < 0.05 and fc_turned),
@@ -284,6 +289,9 @@ def render(s: dict) -> str:
     L.append(f"reruns: {len(s['reruns'])} output(s)" + "".join(f"\n  {r['out']}: {r['ids']}" for r in s["reruns"]))
     if s["provider_differences"]:
         L.append(f"provider settings differ from the OFF run in: {s['provider_differences']}")
+    if s["providers_not_recorded"]:
+        L.append(f"OFF file(s) record no provider settings (made before Batch 116), so no comparison: "
+                 f"{s['providers_not_recorded']}")
     L.append("turned patterns: " + (", ".join(str(tuple(k)) for k in s["turned_patterns"]) or "none"))
     L.append("harmed patterns: " + (", ".join(str(tuple(k)) for k in s["harmed_patterns"]) or "none"))
     L.append("firings per B2 case (OFF file, question, key, firings):")
