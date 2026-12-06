@@ -32,7 +32,7 @@ def substring_set(db, tag, word):
 def test_every_d05_record_carries_the_substring_reading_and_nothing_else_changes(world, monkeypatch):
     _, db, _ = world
     recs = gen(db)
-    assert recs and questions.GENERATOR_VERSION == "2.7"
+    assert recs and questions.GENERATOR_VERSION == "2.8"   # 2.8 since Batch 127 (D01 threshold rule)
     for r in recs:
         want = substring_set(db, r["params"]["tag"], r["params"]["word"])
         assert r["alt_golds"]["substring"] == want and set(r["gold"]) <= set(want)

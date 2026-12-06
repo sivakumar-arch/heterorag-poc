@@ -200,7 +200,7 @@ def d01e_sample(c: Ctx, n: int):
 
 
 D01E = Template("D01E", "D", "dev", "ids", "user", D01.paraphrases, D01.plan, d01e_sample, d01_gold,
-                empty_step="b", step_sets=d01_steps)
+                empty_step="b", step_sets=d01_steps, condition_store="graph")   # Batch 127
 
 
 # ---------------------------------------------------------------- D05E

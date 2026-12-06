@@ -155,7 +155,7 @@ D01 = Template(
     (Step("a", "retrieve", "graph", question="users who asked a question with the tag", output="user"),
      Step("b", "retrieve", "sql", question="users with reputation >= R", output="user"),
      Step("c", "intersect", inputs=("a", "b"), output="user")),
-    d01_sample, d01_gold, step_sets=d01_steps)
+    d01_sample, d01_gold, step_sets=d01_steps, condition_store="graph")   # Batch 127
 
 
 # ---- D04 (sql then graph) tags used by the questions of badge holders -------------------

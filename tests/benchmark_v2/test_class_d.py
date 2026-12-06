@@ -4,6 +4,7 @@ The synthetic world is small, so these tests use scaled thresholds (T = 10, H = 
 checked against the synthetic generator's own data structures, which share no code with the
 oracle, the views or the gold functions.
 """
+import dataclasses
 import json
 
 import pytest
@@ -153,7 +154,9 @@ def test_the_gold_plan_of_d04_runs_through_the_executor_with_a_bind(world, gener
 
 
 def test_check_gold_class_d_rules():
-    G, d = questions.Gold, catalogue_d.D01
+    # Batch 127: D01 serves as a vehicle for the generic class D rules, so its own threshold rule is switched off
+    # here (``condition_store``; tested in test_d01_threshold_127.py).
+    G, d = questions.Gold, dataclasses.replace(catalogue_d.D01, condition_store=None)
     chk = lambda g, **kw: questions.check_gold(d, {}, g, t_ind=200, h_cap=10_000, **kw)
     assert chk(G([1], {"graph": 300, "sql": 40})) is None
     assert "class P" in chk(G([1], {"graph": 200, "sql": 40}))

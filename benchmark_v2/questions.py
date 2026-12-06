@@ -47,7 +47,10 @@ from . import union
 T_INDEPENDENT = 200      # decision D12: largest independent sub-result for class P
 H_BENCH = 10_000         # hard cap on the rows of one retrieve step (benchmark setting)
 MAX_SET = 50             # decision D15: largest identifier-set answer
-GENERATOR_VERSION = "2.7"      # 2.7: D05 and D05E records carry ``alt_golds["substring"]`` and ``alt_differs`` (Batch 120,
+GENERATOR_VERSION = "2.8"      # 2.8: D01 and D01E reject a candidate whose threshold removes nothing from the answer
+                               #      (``condition_store``; Batch 127, decision of 2026-12-06); only the pool of D01
+                               #      changes; no record field changes
+                               # 2.7: D05 and D05E records carry ``alt_golds["substring"]`` and ``alt_differs`` (Batch 120,
                                #      decision of 2026-11-29: a title token that contains the word, the H3 definition);
                                #      no question id, text, parameter, plan, main gold or draw changes
                                # 2.6: records carry ``variant`` (the wording used) and, for H1, H2 and H3, ``alt_golds`` and
@@ -169,6 +172,10 @@ class Template:
     # candidate whose answer is not strictly smaller is rejected (decision 3 of 2026-11-28).
     share_caps: tuple[tuple[str, Any, float, str], ...] = ()
     condition_step: str | None = None
+    # Batch 127 (decision of 2026-12-06). ``condition_store``: for a class D template whose answer without the
+    # threshold is one store's independent sub-result (``Gold.intermediates``), that store; a candidate whose
+    # answer is not strictly smaller is rejected, as with ``condition_step``. Applied to N1 controls as well.
+    condition_store: str | None = None
 
     @property
     def services(self) -> list[str]:
@@ -464,12 +471,25 @@ def _not_validatable(t: Template, gold: Gold, caps: Mapping[str, int]) -> str | 
     return None
 
 
+def _check_condition_store(t: Template, gold: Gold) -> str | None:
+    """Batch 127: the threshold must remove at least one item from the answer, where the answer without the
+    threshold is the sub-result of ``t.condition_store`` (D01, D01E)."""
+    if t.condition_store is None or not isinstance(gold.value, list):
+        return None
+    without = gold.intermediates.get(t.condition_store)
+    if without is None:
+        return f"the answer without the threshold (the {t.condition_store} sub-result) is not recorded"
+    if len(gold.value) >= without:
+        return "the threshold removes nothing from the answer"
+    return None
+
+
 def check_gold(t: Template, params: dict, gold: Gold, t_ind: int = T_INDEPENDENT,
                h_cap: int = H_BENCH, caps: Mapping[str, int] | None = None) -> str | None:
     """Return the reason an instance is unacceptable, or None. ``caps`` (entity -> validator cap, see
     ``validator_caps``) enables the not-validatable rule; without it the rule is not applied."""
     if t.empty_step is not None:
-        return _check_n1(t, params, gold, t_ind, h_cap)
+        return _check_n1(t, params, gold, t_ind, h_cap) or _check_condition_store(t, gold)
     v = gold.value
     if t.answer_type == "ids":
         if not isinstance(v, list) or not (1 <= len(v) <= MAX_SET):
@@ -520,7 +540,7 @@ def check_gold(t: Template, params: dict, gold: Gold, t_ind: int = T_INDEPENDENT
                 return "a dependent instance needs the sizes of its bound sets"
             if max(gold.bound.values()) > h_cap:
                 return f"bound set above H={h_cap}"
-    return None
+    return _check_condition_store(t, gold)      # Batch 127: after every other rule
 
 
 EXCLUDED_RULE_B = "used in dev (rule b)"
