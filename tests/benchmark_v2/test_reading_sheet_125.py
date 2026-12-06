@@ -221,3 +221,47 @@ def test_dry_run_flag_looks_only_at_the_selected_shapes(world, recs, tmp_path):
                                              ("H1", "H2", "H3", "H4") else r["question_id"])) + "\n" for r in rs))
     rc, out = _run(world, mixed, tmp_path, name="mixed.html")
     assert rc == 0 and "DRY RUN" not in out.read_text()
+
+
+# ------------------------------------------------------------------ Batch 126: H3 answers with the word in plain text
+
+def _h3_db(world, tmp_path, answers):
+    """A copy of the synthetic oracle with user 990001 and the given answers (creation date, body) added."""
+    import shutil
+    import sqlite3
+    _, _, db_path = world
+    copy = tmp_path / "h3.sqlite"
+    shutil.copy(db_path, copy)
+    con = sqlite3.connect(copy)
+    con.execute("INSERT INTO users (id, reputation, display_name, up_votes) VALUES (990001, 50, 'tester', 0)")
+    for i, (created, body) in enumerate(answers):
+        con.execute("INSERT INTO posts (id, post_type_id, creation_date, body, owner_user_id) VALUES (?, 2, ?, ?, 990001)",
+                    (990100 + i, created, body))
+    con.commit()
+    con.close()
+    return union.open_union(str(copy))
+
+
+H3_REC = {"question_id": "H3-900", "template": "H3", "params": {"word": "glmer", "number": 51}, "gold": [990001]}
+
+
+def test_h3_prefers_an_answer_with_the_word_in_plain_text(world, tmp_path):
+    db = _h3_db(world, tmp_path, [("2015-01-01T00:00:00", "<p>Try this:</p><pre><code>m &lt;- glmer(y ~ x)</code></pre>"),
+                                  ("2016-02-02T00:00:00", "<p>I would fit the model with glmer and a random slope.</p>")])
+    _, _, rows = reading_sheet.facts(questions.Ctx(db, 0, 200, 10_000), H3_REC)
+    assert rows[0][2] == "2016-02-02" and "⟦glmer⟧" in rows[0][3] and "markup or code" not in rows[0][3]
+
+
+def test_h3_falls_back_to_raw_text_with_tags_and_the_word_marked(world, tmp_path):
+    db = _h3_db(world, tmp_path, [("2015-01-01T00:00:00", "<p>Try this:</p><pre><code>m &lt;- glmer(y ~ x)</code></pre>"),
+                                  ("2016-02-02T00:00:00", "<p>Another code-only one:</p><code>glmer(z ~ 1)</code>")])
+    _, _, rows = reading_sheet.facts(questions.Ctx(db, 0, 200, 10_000), H3_REC)
+    text = rows[0][3]
+    assert rows[0][2] == "2015-01-01" and "<code>" in text and "⟦glmer⟧" in text
+    assert "only in markup or code" in text and "m <- " in text                       # entities decoded, tags kept
+
+
+def test_extract_raw_marks_the_word_and_keeps_tags():
+    assert reading_sheet.extract_raw("<pre><code>x = value(1)</code></pre>", "value") == \
+        "<pre><code>x = ⟦value⟧(1)</code></pre>"
+    assert reading_sheet.extract_raw("<p>nothing here</p>", "value") == "<p>nothing here</p>"

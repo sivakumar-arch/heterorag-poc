@@ -11,7 +11,9 @@ record) with the raw facts from the oracle that bear on it:
       generator's own functions and must equal the recorded count, or the sheet is refused)
   H2  every question: title, tags, whether it has an accepted answer
   H3  every user: display name, reputation, and the user's earliest answer containing the word (by the gold's
-      tokenizer), with its date and an extract of about 30 words around the word
+      tokenizer) whose plain text shows the word, with its date and an extract of about 30 words around the word;
+      if the word is only in markup or code in every such answer, the earliest one's raw text around the word,
+      tags visible, the word marked and the fact said
   H4  every user: display name, up-votes cast, and the user's earliest question created in the year, title and date
   other shapes (``--shapes``): the gold item by item, labelled (users by name and reputation, questions by title,
       score and date, tags and badges by name), a number, or "empty"
@@ -119,6 +121,18 @@ def extract(body: str, word: str, n: int = EXTRACT_WORDS) -> tuple[str, bool]:
     return (pre + "⟦" + m.group(0) + "⟧" + post).strip(), True
 
 
+def extract_raw(body: str, word: str, n: int = EXTRACT_WORDS) -> str:
+    """About 2n + 1 words of the raw stored text (entities decoded, tags kept) around the first whole-word match of
+    ``word``, the word marked; the start of the raw text if no whole-word match is found there."""
+    text = " ".join(html.unescape(body or "").split())
+    m = re.search(r"(?<![0-9A-Za-z_])" + re.escape(word) + r"(?![0-9A-Za-z_])", text, re.I)
+    if not m:
+        return " ".join(text.split()[: 2 * n + 1])
+    before, after = text[: m.start()].split(" "), text[m.end():].split(" ")
+    pre, post = " ".join(before[-(n + 1):]), " ".join(after[: n + 1])
+    return (pre + "\u27e6" + m.group(0) + "\u27e7" + post).strip()
+
+
 def facts(c: questions.Ctx, rec: dict) -> tuple[list[str], list[str], list[list[str]]]:
     """(summary lines, column names, rows) for one question."""
     db, p, s, gold = c.db, rec.get("params") or {}, shape(rec), rec.get("gold")
@@ -147,18 +161,27 @@ def facts(c: questions.Ctx, rec: dict) -> tuple[list[str], list[str], list[list[
         rows = []
         for u in gold:
             name, rep, _ = _user(db, u)
-            best = None
+            # the earliest answer whose plain text shows the word; if every matching answer has it only in markup
+            # or code, the earliest matching answer's raw text around the word, tags visible (decision of 2026-12-05)
+            plain = raw = None
             for aid, body, created in db.execute(
                     "SELECT id, body, creation_date FROM posts WHERE post_type_id = 2 AND owner_user_id = ? "
                     "ORDER BY creation_date, id", (u,)):
-                if word in set(union.tokens(body or "")):
-                    best = (body, (created or "")[:10])
+                if word not in set(union.tokens(body or "")):
+                    continue
+                text, found = extract(body, word)
+                if found:
+                    plain = (text, (created or "")[:10])
                     break
-            if best is None:
-                rows.append([name, str(rep), "", "(no answer of this user contains the word)"])
+                if raw is None:
+                    raw = (extract_raw(body, word), (created or "")[:10])
+            if plain is not None:
+                rows.append([name, str(rep), plain[1], plain[0]])
+            elif raw is not None:
+                rows.append([name, str(rep), raw[1], raw[0] + " (the word is only in markup or code in every answer of "
+                                                       "this user that contains it; raw text shown, tags included)"])
             else:
-                text, found = extract(best[0], word)
-                rows.append([name, str(rep), best[1], text if found else text + " (the word is in markup or code)"])
+                rows.append([name, str(rep), "", "(no answer of this user contains the word)"])
         return ([f"Correct answer: {len(gold)} user(s)"], ["User", "Reputation", "Answer date", "Extract of the answer"], rows)
     if s == "H4":
         rows = []
