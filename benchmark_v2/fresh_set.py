@@ -18,7 +18,14 @@ counted; per template the generator report shows candidates, passing, excluded b
 be compared with the recount of 2026-11-28. Selection is the generator's own (seeded order, quotas, caps).
 
 There are no options for the seed, the counts, the templates or the thresholds: the command line takes the oracle,
-the output file and the dev directory only. The output and its report (``<out>.report.txt``) are never
+the output file, the dev directory and the community profile only.
+
+Batch E1 (extension pre-registration v0.2, section 2b): the seed, the counts, the id prefix, rule (b) and the
+registered dev files are the community profile's (``benchmark_v2.community``; ``--community``, default ``stats``, whose
+values are the ones above). Without ``--community`` the command runs as at the tag; with it, generation refuses a
+profile that is incomplete or registered for another oracle (fingerprint). Either way it refuses an oracle registered
+for a profile other than the one in use (``community.oracle_problem``). With rule (b) off (``RULE_B``) no dev file is
+read and nothing is excluded. The output and its report (``<out>.report.txt``) are never
 overwritten; the output may not be named like a dev file or a test file. The test split is never read.
 
 Usage (after the tag):
@@ -34,60 +41,19 @@ import json
 import sys
 from pathlib import Path
 
-from benchmark_v2 import pool_counts, questions, union
+from benchmark_v2 import community, pool_counts, questions, union
 
-FRESH_SEED = 20261130
-FRESH_COUNTS: dict[str, int] = {"H1": 30, "H2": 30, "H3": 30, "H4": 12, "S1": 30, "S2": 30,
-                                "D01E": 20, "D05E": 20, "D01": 50, "D05": 50, "D07": 25, "D04": 5}
+# Batch E1: these names hold the active community profile's values (``community.use``), ``stats`` by default.
+FRESH_SEED = community.STATS.fresh_seed
+FRESH_COUNTS: dict[str, int] = dict(community.STATS.fresh_counts)
 FRESH_T = questions.T_INDEPENDENT
 FRESH_H = questions.H_BENCH
-ID_PREFIX = "F-"
+ID_PREFIX = community.STATS.id_prefix
+RULE_B = community.STATS.rule_b
 DEV_GLOB = "questions_v2_dev*.jsonl"
-# Exclusion rule (b): every dev question file on Siva's machine, name -> sha256 (Batch 123b, from Siva's listing of
-# 2026-11-30: `find . -name 'questions_v2_dev*'` gave these 20 files, all in data/; `shasum -a 256`). Three pairs
-# have identical content (cp1 eligible and validated, cp1b eligible and validated, dev and dev.validated).
-DEV_FILES: dict[str, str] = {
-    "questions_v2_dev_classD_cp1.eligible.jsonl":
-        "9f0a0a0e1d831e114c34a01096410062c5fd178a1661aa21603fb05ae8ffaf3e",
-    "questions_v2_dev_classD_cp1.jsonl":
-        "e39ca29483d744f9fb02bf133fc69efeb8280974ea374736d55c923887b0cd25",
-    "questions_v2_dev_classD_cp1.validated.jsonl":
-        "9f0a0a0e1d831e114c34a01096410062c5fd178a1661aa21603fb05ae8ffaf3e",
-    "questions_v2_dev_classD_cp1b.eligible.jsonl":
-        "6532e3691bacd6565ca328534a671a90bd38d5fc19a99cec0f8aabb301f63d9d",
-    "questions_v2_dev_classD_cp1b.final.alt.jsonl":
-        "ae1aa88a10f0c7fa12f166a1d709e16868f06078a9917879742c714b9faad263",
-    "questions_v2_dev_classD_cp1b.final.jsonl":
-        "c8ea4653a49cf4ef0d8626073a92ad6f470085c22030bec9acf473218c6b284f",
-    "questions_v2_dev_classD_cp1b.jsonl":
-        "8b37a0428345876a03b0a0b6692a3b53e29d85fe2a9478120f6d38fe015b37b0",
-    "questions_v2_dev_classD_cp1b.validated.jsonl":
-        "6532e3691bacd6565ca328534a671a90bd38d5fc19a99cec0f8aabb301f63d9d",
-    "questions_v2_dev_classD_n1probe.jsonl":
-        "0b02b166d67e89ec6508c8ba8965a85267a8f444fefd3a100909bdb0b9178f81",
-    "questions_v2_dev_classD_n1probe2.jsonl":
-        "9bd5f25f32686ceabca4965548a61fdb384b13d41c653e016e816827e584f62d",
-    "questions_v2_dev_classD_probe.jsonl":
-        "206ce431f2d36f22914568484ee90ed50998a4f915c5665bcadf7d6fde320f2c",
-    "questions_v2_dev_fc_probe_h1.jsonl":
-        "4760f1b2128a0ccef3f80272dcba3e1a7fccfb01a5b5a0ee23c41ecc203d29c8",
-    "questions_v2_dev_fc_probe_h2.jsonl":
-        "b3c34564434430b46ca0c6b373e75926f65f183e3d340cef06a546a084853dd6",
-    "questions_v2_dev_fc_probe_h3.jsonl":
-        "800a6c2ea1630c163e0f88367c4eff1e940c3e751833c0551aa95a2066b71412",
-    "questions_v2_dev_fc_probe_h3b.jsonl":
-        "6abac834d9e0f2e147a92e39510ad82d13540589a0bf1c2ffa7bc27be466eedf",
-    "questions_v2_dev_fc_probe_h3top.jsonl":
-        "091f44ef50bf75ef08fc8af629611977fa0a76e75405f39af73c25283858ac11",
-    "questions_v2_dev_fc_probe_h4p.jsonl":
-        "17486c47b0c046bf8e389bf37b17ccdca48ef846f8e68b628f83726d4f342dc9",
-    "questions_v2_dev_fc_probe_s.jsonl":
-        "8e94c738440c6021657cca6a3e8582b52df432b503318c4c35baa5b45d0aa967",
-    "questions_v2_dev.jsonl":
-        "8629b0ed935186aa5c2a2f9963eeab87269d87661e8a28926fbd8e815787578c",
-    "questions_v2_dev.validated.jsonl":
-        "8629b0ed935186aa5c2a2f9963eeab87269d87661e8a28926fbd8e815787578c",
-}
+# Exclusion rule (b): every dev question file on Siva's machine, name -> sha256 (Batch 123b; the list is in
+# ``community.STATS.dev_files`` since Batch E1).
+DEV_FILES: dict[str, str] = dict(community.STATS.dev_files)
 
 
 class Refused(Exception):
@@ -166,8 +132,12 @@ def render(reports, counts: dict[str, int], seed: int, fingerprint: str, t_ind: 
     lines = ["Fresh-set generator report (benchmark_v2.fresh_set, build item 11, Batch 123)",
              f"generator {questions.GENERATOR_VERSION}; seed {seed}; oracle fingerprint {fingerprint}; "
              f"T {t_ind}; H {h_cap}; id prefix {ID_PREFIX}",
-             "",
-             "Exclusion rule (b): registered dev files (name, sha256, questions)"]
+             community.describe(community.active()),
+             ""]
+    if RULE_B:
+        lines.append("Exclusion rule (b): registered dev files (name, sha256, questions)")
+    else:
+        lines.append("Exclusion rule (b): off for this community profile; no dev file read")
     lines += [f"  {n}  {s}  {k}" for n, s, k in dev]
     lines += [f"  note: {x}" for x in dev_notes if "OTHER ORACLE" in x]
     lines += ["", f"{'template':8s} {'asked':>5s} {'got':>4s} {'cand':>7s} {'passing':>8s} {'rule b':>7s} {'pool':>7s}"]
@@ -187,11 +157,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--oracle", required=True)
     ap.add_argument("--out", required=True, help="JSON lines output file (never overwritten)")
     ap.add_argument("--dev-dir", default="data", help="directory of the registered dev question files")
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
     out = Path(args.out)
     try:
+        if args.community is not None and not profile.complete:
+            raise Refused(f"community profile {profile.name} is incomplete: {', '.join(profile.undecided())}")
         report_path = check_out(out)
-        dev = check_dev_files(Path(args.dev_dir), DEV_FILES)
+        dev = check_dev_files(Path(args.dev_dir), DEV_FILES) if RULE_B else []
         templates_for(FRESH_COUNTS)
         if not Path(args.oracle).is_file():
             raise Refused(f"oracle not found: {args.oracle}")
@@ -201,6 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     db = union.open_union(args.oracle)
     try:
         fingerprint = questions.oracle_fingerprint(db)
+        problem = community.oracle_problem(profile, fingerprint, args.community is not None)
+        if problem:
+            print(f"refused: {problem}; nothing written", file=sys.stderr)
+            return 2
         try:
             excluded, dev_notes = pool_counts.excluded_keys([str(Path(args.dev_dir) / n) for n, _, _ in dev],
                                                             fingerprint)

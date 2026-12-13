@@ -79,7 +79,7 @@ import random
 from datetime import datetime
 from bisect import bisect_left
 
-from . import union
+from . import community, union
 from collections import Counter
 
 from .catalogue_d import _askers_by_tag, _badge_holders, _questions_by_user, _reputation
@@ -92,13 +92,15 @@ S2_B_CANDIDATES = 40
 S2_PER_TAG_A = 2             # candidates offered per TAG_A (the draw cap keeps one)
 H2_MIN_ARM = 3               # selection rule: items that each arm contributes alone
 WORD_SAMPLE = 200            # words printed for reading when the eligible list is long
-WORD_SAMPLE_SEED = 20261126
+# Batch E1: the community's values (word lists, years, the reading seed) live in ``community``; these names hold the
+# active profile's values (``community.use``), ``stats`` by default.
+WORD_SAMPLE_SEED = community.STATS.word_sample_seed
 
 # Fixed once from the reading of the seeded sample of 200 of the 1,613 eligible words (2026-11-26). The sample's
 # misspelling rate (1 in 200, about 0.5%) gives about 0.15 expected misspelled words among 30 H2 questions; the
 # outside wording check on the generated questions is the backstop (a flagged word is replaced by a seeded redraw
-# under the issue B rule).
-H2_EXCLUDED: dict[str, str] = {"multicolinearity": "misspelling"}
+# under the issue B rule). Batch E1: the list is the profile's (``community``).
+H2_EXCLUDED: dict[str, str] = dict(community.STATS.h2_excluded)
 
 
 # ---------------------------------------------------------------- shared structures
@@ -379,7 +381,7 @@ def h1_alternatives(c: Ctx, p: dict, counted: set[int]) -> dict:
 
 # ---------------------------------------------------------------- H1
 
-H1_EXCLUDED_YEARS = (2009,)
+H1_EXCLUDED_YEARS = tuple(community.STATS.h1_excluded_years)     # Batch E1: the profile's (``community``)
 
 
 def _h1_year_class(c: Ctx) -> dict[int, str]:
@@ -453,8 +455,8 @@ H3_MIN_BODIES = 20           # as the N1 body-word rule
 # Fixed once from the reading of the seeded sample of 200 of the 9,397 eligible H3 words (seed 20261126, read on
 # 2026-11-28; decision 4 of 2026-11-28): two misspellings, about 1% of the list, about 0.3 expected among 30
 # questions. Backstop: the outside wording check on the generated questions, a flagged word replaced by a seeded
-# redraw under the issue B rule.
-H3_EXCLUDED: dict[str, str] = {"coeffcients": "misspelling", "seperately": "misspelling"}
+# redraw under the issue B rule. Batch E1: the list is the profile's (``community``).
+H3_EXCLUDED: dict[str, str] = dict(community.STATS.h3_excluded)
 
 
 def _answer_author(c: Ctx) -> dict[int, int]:
@@ -578,7 +580,7 @@ H3 = Template(
 
 # ---------------------------------------------------------------- H4
 
-H4_YEARS = (2010, 2011, 2012, 2024)
+H4_YEARS = tuple(community.STATS.h4_years)     # Batch E1: the profile's (``community``)
 H4_RANKS = (5, 20, 40)
 
 
@@ -637,12 +639,15 @@ H4 = Template(
      Step("d", "intersect", inputs=("b", "c"), output="user")),
     h4_sample, h4_gold, step_sets=h4_steps, condition_step="b")
 
-H4P_YEARS = (2011, 2024)
+H4P_YEARS = tuple(community.STATS.h4p_years)   # Batch E1: the profile's (``community``); () = no H4P for it
 H4P_RANKS = (10, 30)
 
 
 def h4p_sample(c: Ctx, n: int) -> list[dict]:
     out = []
+    if not H4P_YEARS:                           # Batch E1: a community without the H4P probe
+        c.notes["H4P not defined for this community profile"] += 1
+        return out
     for y, k, v in ((H4P_YEARS[0], H4P_RANKS[0], 0), (H4P_YEARS[1], H4P_RANKS[1], 1)):
         number = h4_number(c, y, k)
         if number is None:
@@ -675,13 +680,23 @@ def h2_word_table(c: Ctx) -> list[tuple[str, int]]:
 def main(argv: list[str] | None = None) -> int:
     """Write the eligible word list of a shape (all of it) and, if it is longer than ``WORD_SAMPLE``, a seeded sample
     of ``WORD_SAMPLE`` words for reading. Read-only on the oracle."""
-    from .questions import H_BENCH, T_INDEPENDENT
+    import sys
+
+    from .questions import H_BENCH, T_INDEPENDENT, oracle_fingerprint
     ap = argparse.ArgumentParser(description="Eligible word lists of the first-contact shapes, for reading")
     ap.add_argument("--oracle", required=True)
     ap.add_argument("--words", required=True, choices=["H2", "H3"])
     ap.add_argument("--out", required=True)
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
+    print(community.describe(profile))
     db = union.open_union(args.oracle)
+    problem = community.oracle_problem(profile, oracle_fingerprint(db), args.community is not None)
+    if problem:
+        db.close()
+        print(f"refused: {problem}; nothing written", file=sys.stderr)
+        return 2
     ctx = Ctx(db, 0, T_INDEPENDENT, H_BENCH)
     if args.words == "H2":
         rows, unit = h2_word_table(ctx), "tags"

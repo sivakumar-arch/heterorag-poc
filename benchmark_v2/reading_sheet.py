@@ -24,6 +24,10 @@ FC (H1 to H4, S1, S2), N1 (D01E, D05E), REPEAT (D01, D05, D07, D04) and ALL. ``-
 questions only (a second sheet with replacements). A sheet built from questions whose ids lack the fresh prefix
 ``F-`` carries the line "DRY RUN: not the registered questions".
 
+Batch E1 (extension pre-registration v0.2, section 2a): the community named in the sheet's text and the fresh prefix
+are the community profile's (``benchmark_v2.community``; ``--community``, default the active profile, ``stats``:
+"stats" and ``F-``). An oracle registered for another profile is refused (``community.oracle_problem``).
+
 Refused (nothing written): an existing output, an output named like a dev question file or a test file, a
 test-split record, a record made on another oracle (fingerprint), no question selected, a recomputed H1 count that
 differs from the record.
@@ -43,7 +47,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from benchmark_v2 import catalogue_d, catalogue_fc, questions, union
+from benchmark_v2 import catalogue_d, catalogue_fc, community, questions, union
 from benchmark_v2.catalogue_n1 import clean_body
 
 ORDER = ("H1", "H2", "H3", "H4", "S1", "S2", "D01E", "D05E", "D01", "D05", "D07", "D04")
@@ -51,7 +55,9 @@ GROUPS = {"H": ("H1", "H2", "H3", "H4"), "FC": ("H1", "H2", "H3", "H4", "S1", "S
           "REPEAT": ("D01", "D05", "D07", "D04"), "ALL": ORDER}
 SHAPE_OF = {"H4P": "H4"}
 CSV_COLUMNS = ("Label", "A: another reading?", "B: answer looks right?", "Confidence (1 to 5)", "Note")
-FRESH_PREFIX = "F-"
+# Batch E1: these names hold the active community profile's values (``community.use``), ``stats`` by default.
+FRESH_PREFIX = community.STATS.id_prefix
+COMMUNITY = community.STATS.name
 EXTRACT_WORDS = 15                                       # words on each side of the word in an H3 extract
 READINGS = {                                             # as in the reader's instructions, section 3
     "H1": "A holder is any user who holds the badge in the copy, whenever it was awarded; the answer counts that "
@@ -236,7 +242,8 @@ def render_html(sections: list[tuple[str, list[tuple[dict, tuple]]]], dry: bool,
         out.append('<p class="dry">DRY RUN: not the registered questions</p>')
     out.append(f"<p>{n} question(s). For each, answer A (can it be read in more than one reasonable way?) and B (does "
                f"the correct answer look right under the reading stated for its shape?), as in your instructions. The "
-               f"data is the April 2024 copy of the Stack Exchange &ldquo;stats&rdquo; community. In an extract, the "
+               f"data is the April 2024 copy of the Stack Exchange &ldquo;{_e(COMMUNITY)}&rdquo; community. "
+               f"In an extract, the "
                f"word is marked &#10214;like this&#10215;.</p>")
     for s, qs in sections:
         out.append(f"<h2>{_e(s)}</h2>")
@@ -297,7 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True, help="the HTML sheet; the CSV form is written beside it (.csv)")
     ap.add_argument("--shapes", help="template ids or groups H, FC, N1, REPEAT, ALL (default: H)")
     ap.add_argument("--ids", help="comma-separated question ids: a second sheet with these questions only")
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
     html_out = Path(args.out)
     csv_out = html_out.with_suffix(".csv")
     try:
@@ -307,6 +316,9 @@ def main(argv: list[str] | None = None) -> int:
         ids = [x.strip() for x in args.ids.split(",") if x.strip()] if args.ids else None
         db = union.open_union(args.oracle)
         try:
+            problem = community.oracle_problem(profile, questions.oracle_fingerprint(db), args.community is not None)
+            if problem:
+                raise Refused(problem)
             sections, dry = build(recs, db, shapes, ids)
             fp = questions.oracle_fingerprint(db)
         finally:

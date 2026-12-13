@@ -55,7 +55,7 @@ import re
 from bisect import bisect_right
 from collections import Counter
 
-from . import union
+from . import community, union
 from .catalogue_d import (D01, D05, _askers_by_tag, _reputation, _reputations_sorted, d01_gold, d01_steps,
                           d05_alternatives, d05_steps)
 from .questions import N1_FINAL, N1_INTERMEDIATE, STOPWORDS, Ctx, Gold, Template
@@ -67,16 +67,8 @@ TAGS_SCANNED = 2500         # as in D01 and D05
 MIN_PREFIX = 4              # title tokens shorter than this are not considered by the stemming guard
 
 # Batch 102d: excluded from the intermediate cell of D05E after reading the whole eligible list (2026-11-26).
-EXCLUDED_WORDS: dict[str, str] = {
-    "jbowman": "site user name",
-    "ttnphns": "site user name",
-    "noredirect": "URL fragment",
-    "aswell": "misspelling",
-    "beacuse": "misspelling",
-    "beeing": "misspelling",
-    "wanna": "slang",
-    "setosa": "data value (iris species)",
-}
+# Batch E1: the list is the profile's (``community``); this name holds the active profile's list, ``stats`` by default.
+EXCLUDED_WORDS: dict[str, str] = dict(community.STATS.n1_excluded_words)
 
 _DROP = re.compile(r"<pre\b.*?</pre>|<code\b.*?</code>|\$\$.*?\$\$|\$[^$]*\$"
                    r"|\\\(.*?\\\)|\\\[.*?\\\]|\\begin\{([a-z*]+)\}.*?\\end\{\1\}", re.S | re.I)
@@ -257,13 +249,22 @@ def main(argv: list[str] | None = None) -> int:
     """List every word eligible for the intermediate cell of D05E, for a reading of the whole list before the
     freeze. Read-only on the oracle; writes one tab-separated file."""
     import argparse
+    import sys
 
-    from .questions import H_BENCH, T_INDEPENDENT
+    from .questions import H_BENCH, T_INDEPENDENT, oracle_fingerprint
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--oracle", required=True)
     ap.add_argument("--out", required=True)
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
+    print(community.describe(profile))
     db = union.open_union(args.oracle)
+    problem = community.oracle_problem(profile, oracle_fingerprint(db), args.community is not None)
+    if problem:
+        db.close()
+        print(f"refused: {problem}; nothing written", file=sys.stderr)
+        return 2
     rows = body_word_table(Ctx(db, 0, T_INDEPENDENT, H_BENCH))
     with open(args.out, "w") as fh:
         fh.write("word\tbodies\tlower_share\n")

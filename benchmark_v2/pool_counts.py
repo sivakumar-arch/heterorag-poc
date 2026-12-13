@@ -23,6 +23,11 @@ refused before it is opened, and a file that turns out to hold a record of the t
 stops the script with no count printed. Exclusion rule registered 2026-11-18: every dev candidate file,
 ``data/questions_v2_dev*.jsonl``.
 
+Batch E1 (extension pre-registration v0.2, section 3c, E-3): ``--community NAME`` counts with that community profile's
+values (``benchmark_v2.community``: years and word exclusion lists); without it, the active profile (``stats``), as at
+the tag. An incomplete profile is counted with empty lists and said to be incomplete. An oracle registered for another
+profile is refused (``community.oracle_problem``). The JSON output is unchanged.
+
 Read-only: the oracle is opened read-only (``union.open_union``, which installs the views); nothing is written unless --out is given.
 
     python -m benchmark_v2.pool_counts --db data/oracle_stats.sqlite --exclude data/questions_v2_dev*.jsonl
@@ -38,7 +43,7 @@ from statistics import median
 from collections import Counter
 from pathlib import Path
 
-from benchmark_v2 import union
+from benchmark_v2 import community, union
 from benchmark_v2.catalogue_d import TEMPLATES
 from benchmark_v2.catalogue_fc import PROBE_TEMPLATES as FC_PROBE_TEMPLATES
 from benchmark_v2.catalogue_fc import TEMPLATES as FC_TEMPLATES
@@ -193,7 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--t-independent", type=int, default=T_INDEPENDENT)
     ap.add_argument("--h-cap", type=int, default=H_BENCH)
     ap.add_argument("--out", help="also write the result as JSON")
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
     path = Path(args.db)
     if not path.exists():
         print(f"oracle not found: {path}", file=sys.stderr)
@@ -204,6 +211,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     db = union.open_union(str(path))          # read-only, with the oracle views (temporary, per connection)
     fp = oracle_fingerprint(db)
+    problem = community.oracle_problem(profile, fp, args.community is not None)
+    if problem:
+        print(f"refused: {problem}", file=sys.stderr)
+        return 2
     try:
         keys, notes = excluded_keys(args.exclude, fp)
     except SplitRefused as ex:
@@ -221,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
            "exclusion_files": notes, "templates": results}
     print(f"oracle {path}: fingerprint {fp}, sha256 {out['oracle_sha256']}")
     print(f"thresholds T {args.t_independent}, H {args.h_cap}; seed {args.seed} (D05 word choice only)")
+    print(community.describe(profile))
     for n in notes:
         print(f"exclude {n}")
     for r in results:

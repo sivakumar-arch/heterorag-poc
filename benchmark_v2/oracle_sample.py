@@ -19,6 +19,11 @@ generator, derived from the seed and the shape, so adding or removing a shape ne
 selection. A shape with fewer questions than its quota gives all it has, and the shortfall is reported; nothing
 is topped up from another shape. The script reads the question file only: it runs no query and touches no store.
 
+Batch E1 (extension pre-registration v0.2, sections 2a and 6): the seed, the quotas with their checkers, the H1 split
+and the N1 count per cell are the community profile's (``benchmark_v2.community``; ``--community``, default the
+active profile, ``stats``, whose values are the ones above). A file whose records carry an oracle fingerprint
+registered for another profile is refused (``community.oracle_problem``).
+
 Usage:
     python -m benchmark_v2.oracle_sample --questions FILE --out SAMPLE.jsonl
 """
@@ -34,21 +39,22 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from . import community
 from .questions import variant_of
 
-SEED = 20261128          # fixed before generation (Batch 106); recorded in the v1.8 queue
+# Batch E1: these names hold the active community profile's values (``community.use``), ``stats`` by default:
+# seed 20261128 (fixed before generation, Batch 106; recorded in the v1.8 queue), the quotas, H1 5 over-cap and 3
+# within-cap, N1 5 per cell.
+SEED = community.STATS.sample_seed
 
-READER_1 = "unrelated reader 1"
-SIVA = "Siva"
+READER_1 = community.READER_1
+SIVA = community.SIVA
 
 # shape -> (quota, checker). N1 is the pair of templates D01E and D05E, selected by cell (``empty_at``).
-QUOTAS = {"H1": (8, READER_1), "H2": (8, READER_1), "H3": (8, READER_1), "H4": (8, READER_1),
-          "S1": (8, SIVA), "S2": (8, SIVA),
-          "N1": (10, SIVA),
-          "D01": (5, SIVA), "D05": (5, SIVA), "D07": (5, SIVA), "D04": (5, SIVA)}
+QUOTAS = dict(community.STATS.sample_quotas)
 N1_TEMPLATES = ("D01E", "D05E")
-H1_OVER, H1_WITHIN = 5, 3
-N1_PER_CELL = 5
+H1_OVER, H1_WITHIN = community.STATS.sample_h1
+N1_PER_CELL = community.STATS.sample_n1_per_cell
 
 
 class Refused(Exception):
@@ -221,15 +227,23 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--questions", required=True, help="the generated question file (JSON lines)")
     ap.add_argument("--out", required=True, help="the sample, JSON lines, one record per selected question")
-    ap.add_argument("--seed", type=int, default=SEED, help=f"fixed before generation (default {SEED})")
+    ap.add_argument("--seed", type=int, default=None,
+                    help=f"fixed before generation (default: the community profile's, {SEED} for stats)")
+    community.add_argument(ap)
     args = ap.parse_args(argv)
+    profile = community.select(args.community)
+    seed = SEED if args.seed is None else args.seed
     if "test" in Path(args.questions).name.lower():
         print(f"refused: the file name names a test split: {args.questions}", file=sys.stderr)
         return 2
     records = [json.loads(line) for line in Path(args.questions).read_text().splitlines() if line.strip()]
     orders: dict = {}
     try:
-        chosen, notes = select(records, args.seed, orders)
+        chosen, notes = select(records, seed, orders)
+        problem = community.oracle_problem(profile, records[0].get("oracle") if records else None,
+                                           args.community is not None)
+        if problem:
+            raise Refused(problem)
     except Refused as ex:
         print(f"refused: {ex}", file=sys.stderr)
         return 2
@@ -237,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         for r in chosen:
             f.write(json.dumps(r) + "\n")
     print(f"questions {args.questions}: {len(records)} records, sha256 {file_sha256(args.questions)}")
-    print(f"seed {args.seed}; oracle {records[0].get('oracle') if records else '-'}")
+    print(f"seed {seed}; oracle {records[0].get('oracle') if records else '-'}; {community.describe(profile)}")
     for line in summary(chosen):
         print(line)
     for shape, order in orders.items():
