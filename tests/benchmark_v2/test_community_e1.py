@@ -71,8 +71,8 @@ def test_module_values_at_import_are_the_stats_values():
 
 def test_electronics_profile_holds_the_values_v0_2_fixes_and_leaves_the_derived_ones_open():
     p = community.ELECTRONICS
-    assert p.undecided() == ["h3_excluded"]
-    assert not p.complete
+    assert p.undecided() == []
+    assert p.complete
     assert (p.fresh_seed, p.word_sample_seed, p.sample_seed) == (20261214, 20261214, 20261215)
     assert p.id_prefix == "X-" and p.rule_b is False and p.dev_files == {}
     assert p.fresh_counts == {"H1": 30, "H2": 30, "H3": 30, "H4": 12, "S1": 30, "S2": 30, "D01E": 20, "D05E": 20}
@@ -101,6 +101,9 @@ def test_electronics_values_decided_on_2026_12_15_and_16():
     assert p.oracle_fingerprint == "929b25492b92940d"
     assert p.h1_excluded_years == () and p.h4_years == (2009, 2010, 2011, 2024)
     assert p.h2_excluded == {}
+    assert p.h3_excluded == {"amplfier": "misspelling", "aprox": "misspelling", "conected": "misspelling",
+                             "equivelant": "misspelling", "speced": "misspelling"}
+    assert set(p.h3_excluded.values()) <= {"misspelling", "site user name", "URL fragment", "slang", "data value"}
     assert p.n1_excluded_words == {
         "apreciate": "misspelling", "apreciated": "misspelling", "aswell": "misspelling", "beeing": "misspelling",
         "begginer": "misspelling", "beleive": "misspelling", "sould": "misspelling", "tryed": "misspelling",
@@ -204,8 +207,11 @@ def test_fresh_set_without_the_option_refuses_an_oracle_registered_for_another_p
 def test_fresh_set_refuses_an_incomplete_profile_and_a_foreign_oracle(world, tmp_path, monkeypatch, capsys):
     _, _, db_path = world
     out = tmp_path / "f.jsonl"
-    assert fresh_set.main(["--oracle", str(db_path), "--out", str(out), "--community", "electronics"]) == 2
+    _incomplete_toy(monkeypatch)
+    assert fresh_set.main(["--oracle", str(db_path), "--out", str(out), "--community", "toy"]) == 2
     assert "incomplete" in capsys.readouterr().err and not out.exists()
+    assert fresh_set.main(["--oracle", str(db_path), "--out", str(out), "--community", "electronics"]) == 2
+    assert "not the one registered" in capsys.readouterr().err and not out.exists()
     other = replace(community.ELECTRONICS, name="other", oracle_fingerprint="0123456789abcdef", h1_excluded_years=(),
                     h4_years=(), h2_excluded={}, h3_excluded={}, n1_excluded_words={})
     _register(monkeypatch, other)

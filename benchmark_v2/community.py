@@ -163,8 +163,8 @@ STATS = Profile(
 )
 
 # Candidate 1 of the extension (session log 17.94). Values fixed by v0.2 are set; values derived from the data by the
-# rules of v0.2 section 5 are filled as they are decided and recorded (session log 17.106, 17.107); a value still
-# None is undecided.
+# rules of v0.2 section 5 were filled as they were decided and recorded (session log 17.106 to 17.110); the profile
+# is complete.
 ELECTRONICS = Profile(
     name="electronics",
     archive="electronics.stackexchange.com.7z",
@@ -181,7 +181,15 @@ ELECTRONICS = Profile(
     h4p_years=(),                               # the H4P probe is not part of the extension
     # Siva's reading of the seeded sample of 200 of the 806 eligible words (seed 20261214), 2026-12-16: none.
     h2_excluded={},
-    h3_excluded=None,                           # section 5: reading of the seeded sample of 200 (after the N1 list)
+    # Siva's reading of the seeded sample of 200 of the 12,071 eligible words (seed 20261214, drawn with the N1 list
+    # applied), 2026-12-16; study 1's categories only; log 17.110.
+    h3_excluded={
+        "amplfier": "misspelling",
+        "aprox": "misspelling",
+        "conected": "misspelling",
+        "equivelant": "misspelling",
+        "speced": "misspelling",
+    },
     # Siva's reading of the whole eligible list of the D05E intermediate cell (116 words), 2026-12-16; study 1's
     # categories only (v0.2 section 5); log 17.107.
     n1_excluded_words={
