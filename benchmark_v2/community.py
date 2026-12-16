@@ -163,18 +163,44 @@ STATS = Profile(
 )
 
 # Candidate 1 of the extension (session log 17.94). Values fixed by v0.2 are set; values derived from the data by the
-# rules of v0.2 section 5, and the oracle fingerprint, are None until decided and recorded.
+# rules of v0.2 section 5 are filled as they are decided and recorded (session log 17.106, 17.107); a value still
+# None is undecided.
 ELECTRONICS = Profile(
     name="electronics",
     archive="electronics.stackexchange.com.7z",
-    oracle_fingerprint=None,
-    h1_excluded_years=None,                     # section 5: years with fewer than 10 questions
+    # Oracle data/oracle_electronics.sqlite, built 2026-12-15 from the archive (E-1 and E-2 passed; log 17.104).
+    oracle_fingerprint="929b25492b92940d",
+    # Section 5 rule (fewer than 10 questions): no year qualifies (2009 has 259 questions); x1_section5_years.py
+    # (sha256 dc7a70e7...), log 17.106.
+    h1_excluded_years=(),
     h1_fallback=(("over-cap", "within-cap"),),  # section 5: an over-cap shortfall is filled from within-cap years
-    h4_years=None,                              # section 5: usable years; four drawn with Random(20261214) if more
+    # Section 5 rule: usable years 2009, 2010, 2011, 2012, 2024 (at most H questions, at least 40 askers); four
+    # drawn with random.Random(20261214).sample (2009, 2011, 2010, 2024), listed ascending as in study 1 (Siva's
+    # decision of 2026-12-15); log 17.105, 17.106.
+    h4_years=(2009, 2010, 2011, 2024),
     h4p_years=(),                               # the H4P probe is not part of the extension
-    h2_excluded=None,                           # section 5: reading of the seeded sample of 200
-    h3_excluded=None,                           # section 5: reading of the seeded sample of 200
-    n1_excluded_words=None,                     # section 5: reading of the whole D05E intermediate list
+    # Siva's reading of the seeded sample of 200 of the 806 eligible words (seed 20261214), 2026-12-16: none.
+    h2_excluded={},
+    h3_excluded=None,                           # section 5: reading of the seeded sample of 200 (after the N1 list)
+    # Siva's reading of the whole eligible list of the D05E intermediate cell (116 words), 2026-12-16; study 1's
+    # categories only (v0.2 section 5); log 17.107.
+    n1_excluded_words={
+        "apreciate": "misspelling",
+        "apreciated": "misspelling",
+        "aswell": "misspelling",
+        "beeing": "misspelling",
+        "begginer": "misspelling",
+        "beleive": "misspelling",
+        "sould": "misspelling",
+        "tryed": "misspelling",
+        "brhans": "site user name",
+        "gclid": "URL fragment",
+        "szlcsc": "URL fragment",
+        "webdocs": "URL fragment",
+        "wwwproducts": "URL fragment",
+        "symlink": "URL fragment",
+        "gonna": "slang",
+    },
     word_sample_seed=20261214,                  # section 5
     fresh_seed=20261214,                        # section 6
     fresh_counts={"H1": 30, "H2": 30, "H3": 30, "H4": 12, "S1": 30, "S2": 30, "D01E": 20, "D05E": 20},

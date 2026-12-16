@@ -71,8 +71,7 @@ def test_module_values_at_import_are_the_stats_values():
 
 def test_electronics_profile_holds_the_values_v0_2_fixes_and_leaves_the_derived_ones_open():
     p = community.ELECTRONICS
-    assert p.undecided() == ["oracle_fingerprint", "h1_excluded_years", "h4_years", "h2_excluded", "h3_excluded",
-                             "n1_excluded_words"]
+    assert p.undecided() == ["h3_excluded"]
     assert not p.complete
     assert (p.fresh_seed, p.word_sample_seed, p.sample_seed) == (20261214, 20261214, 20261215)
     assert p.id_prefix == "X-" and p.rule_b is False and p.dev_files == {}
@@ -97,6 +96,21 @@ def _container_ids() -> dict[int, tuple[str, str]]:
     return out
 
 
+def test_electronics_values_decided_on_2026_12_15_and_16():
+    p = community.ELECTRONICS
+    assert p.oracle_fingerprint == "929b25492b92940d"
+    assert p.h1_excluded_years == () and p.h4_years == (2009, 2010, 2011, 2024)
+    assert p.h2_excluded == {}
+    assert p.n1_excluded_words == {
+        "apreciate": "misspelling", "apreciated": "misspelling", "aswell": "misspelling", "beeing": "misspelling",
+        "begginer": "misspelling", "beleive": "misspelling", "sould": "misspelling", "tryed": "misspelling",
+        "brhans": "site user name", "gclid": "URL fragment", "szlcsc": "URL fragment", "webdocs": "URL fragment",
+        "wwwproducts": "URL fragment", "symlink": "URL fragment", "gonna": "slang"}
+    assert set(p.n1_excluded_words.values()) <= {"misspelling", "site user name", "URL fragment", "slang",
+                                                  "data value"}            # study 1's categories only (v0.2)
+    assert list(p.h4_years) == sorted(p.h4_years)                        # ascending, as study 1
+
+
 def test_use_rebinds_every_copy_of_a_value_in_every_loaded_module():
     before = _container_ids()
     p = community.use("electronics")
@@ -110,7 +124,8 @@ def test_use_rebinds_every_copy_of_a_value_in_every_loaded_module():
             if isinstance(val, (tuple, dict)) and id(val) in before:
                 stale.append((name, attr, before[id(val)]))
     assert stale == []
-    assert fc.EXCLUDED_WORDS == {} and catalogue_n1.EXCLUDED_WORDS == {}
+    assert fc.EXCLUDED_WORDS == community.ELECTRONICS.n1_excluded_words == catalogue_n1.EXCLUDED_WORDS
+    assert fc.H4_YEARS == (2009, 2010, 2011, 2024) and fc.H1_EXCLUDED_YEARS == () and fc.H2_EXCLUDED == {}
     assert fresh_set.ID_PREFIX == "X-" and oracle_sample.SEED == 20261215 and reading_sheet.COMMUNITY == "electronics"
 
 
@@ -157,7 +172,9 @@ def test_oracle_problem_rules():
     stats, el = community.STATS, replace(community.ELECTRONICS, oracle_fingerprint="e1e1e1e1e1e1e1e1")
     assert community.oracle_problem(stats, "5723274bb899b21a", True) is None
     assert "not the one registered" in community.oracle_problem(stats, "0000000000000000", True)
-    assert community.oracle_problem(community.ELECTRONICS, "0000000000000000", True) is None   # not yet registered
+    unregistered = replace(community.ELECTRONICS, oracle_fingerprint=None)
+    assert community.oracle_problem(unregistered, "0000000000000000", True) is None             # not yet registered
+    assert "not the one registered" in community.oracle_problem(community.ELECTRONICS, "0000000000000000", True)
     assert community.oracle_problem(stats, "0000000000000000", False) is None                  # unregistered oracle
     assert community.oracle_problem(stats, None, False) is None
     profiles = dict(community.PROFILES, electronics=el)
@@ -221,7 +238,8 @@ def test_fresh_set_with_a_complete_profile_and_rule_b_off(world, tmp_path, monke
 
 def test_oracle_sample_run_directly_follows_the_profile(tmp_path):
     q = tmp_path / "x1_questions.jsonl"
-    q.write_text("".join(json.dumps(r) + "\n" for r in fresh_like()))
+    recs = [dict(r, oracle=community.ELECTRONICS.oracle_fingerprint) for r in fresh_like()]
+    q.write_text("".join(json.dumps(r) + "\n" for r in recs))
     out = tmp_path / "x1_sample.jsonl"
     r = subprocess.run([sys.executable, "-m", "benchmark_v2.oracle_sample", "--questions", str(q), "--out", str(out),
                         "--community", "electronics"], cwd=ROOT, capture_output=True, text=True)
@@ -260,21 +278,38 @@ def test_reading_sheet_names_the_profile_community_and_prefix():
     assert "&ldquo;electronics&rdquo; community" in html and reading_sheet.FRESH_PREFIX == "X-"
 
 
-def test_word_lists_with_an_incomplete_profile_use_empty_exclusions(world, tmp_path, capsys):
+def _incomplete_toy(monkeypatch):
+    """A profile as the extension's was before its section 5 values were decided (no oracle registered)."""
+    toy = replace(community.ELECTRONICS, name="toy", oracle_fingerprint=None, h1_excluded_years=None, h4_years=None,
+                  h2_excluded=None, h3_excluded=None, n1_excluded_words=None)
+    _register(monkeypatch, toy)
+    return toy
+
+
+def test_word_lists_with_an_incomplete_profile_use_empty_exclusions(world, tmp_path, monkeypatch, capsys):
     _, _, db_path = world
+    _incomplete_toy(monkeypatch)
     out = tmp_path / "x1_n1_words.tsv"
-    assert catalogue_n1.main(["--oracle", str(db_path), "--out", str(out), "--community", "electronics"]) == 0
+    assert catalogue_n1.main(["--oracle", str(db_path), "--out", str(out), "--community", "toy"]) == 0
     assert "INCOMPLETE" in capsys.readouterr().out and out.exists()
     out2 = tmp_path / "x1_h2_words.tsv"
-    assert fc.main(["--oracle", str(db_path), "--words", "H2", "--out", str(out2), "--community", "electronics"]) == 0
+    assert fc.main(["--oracle", str(db_path), "--words", "H2", "--out", str(out2), "--community", "toy"]) == 0
     assert out2.exists()
 
 
-def test_pool_counts_with_a_profile_keeps_its_json_and_names_the_profile(world, tmp_path, capsys):
+def test_a_registered_profile_refuses_another_oracle_in_the_word_lists(world, tmp_path, capsys):
     _, _, db_path = world
+    out = tmp_path / "x1_n1_words_refused.tsv"
+    assert catalogue_n1.main(["--oracle", str(db_path), "--out", str(out), "--community", "electronics"]) == 2
+    assert "not the one registered" in capsys.readouterr().err and not out.exists()
+
+
+def test_pool_counts_with_a_profile_keeps_its_json_and_names_the_profile(world, tmp_path, monkeypatch, capsys):
+    _, _, db_path = world
+    _incomplete_toy(monkeypatch)
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     args = ["--db", str(db_path), "--templates", "D01", "D07", "--t-independent", str(T), "--h-cap", str(H)]
     assert pool_counts.main(args + ["--out", str(a)]) == 0
-    assert pool_counts.main(args + ["--out", str(b), "--community", "electronics"]) == 0
+    assert pool_counts.main(args + ["--out", str(b), "--community", "toy"]) == 0
     assert a.read_text() == b.read_text()            # the REPEAT templates read no profile value; the JSON is unchanged
-    assert "community profile electronics" in capsys.readouterr().out
+    assert "community profile toy" in capsys.readouterr().out
