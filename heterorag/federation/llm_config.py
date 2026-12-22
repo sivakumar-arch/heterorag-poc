@@ -138,16 +138,25 @@ def parse_think(value: str | None):
     raise ValueError(f"HETERORAG_OLLAMA_THINK={value!r}: use false, true, low, medium or high (or leave it unset)")
 
 
+# Study 1b, A3 (addendum v0.4, section 2): the vendor's reference sampling for gpt-oss as the study reads it,
+# sent to a local model in place of the caller's temperature, all three values on every call. top_k 0 is no
+# truncation on Ollama 0.40.8 for gpt-oss:20b (deviations record row 5, check of record, 2026-12-22).
+VENDOR_SAMPLING = {"temperature": 1.0, "top_p": 1.0, "top_k": 0}
+
+
 def parse_sampling(value: str | None) -> str:
     """HETERORAG_OLLAMA_SAMPLING: unset, empty or "model" keeps the model's own sampling (the temperature the caller
     passes is NOT sent to a local model; this is what every run before 2026-11-10 did); "zero" sends temperature 0.0,
-    which is what the translator and planner ask for. Returned as "model" or "zero"."""
+    which is what the translator and planner ask for; "vendor" (study 1b, A3) sends ``VENDOR_SAMPLING`` instead of
+    the caller's temperature. Returned as "model", "zero" or "vendor"."""
     v = (value or "").strip().lower()
     if v in ("", "model", "default"):
         return "model"
     if v in ("zero", "0", "0.0"):
         return "zero"
-    raise ValueError(f"HETERORAG_OLLAMA_SAMPLING={value!r}: use zero or model (or leave it unset)")
+    if v == "vendor":
+        return "vendor"
+    raise ValueError(f"HETERORAG_OLLAMA_SAMPLING={value!r}: use zero, vendor or model (or leave it unset)")
 
 
 def ollama_settings(env: Mapping[str, str] | None = None) -> dict:
@@ -170,8 +179,10 @@ def make_provider(model: str, role: str) -> MeteredProvider:
     kind, name = split_model(model)
     if kind == "ollama":
         cfg = ollama_settings()
-        inner = OllamaProvider(name, cfg["host"], num_ctx=cfg["num_ctx"], model_default_sampling=cfg["sampling"] != "zero",
-                               strip_think=True, timeout=cfg["timeout"], think=cfg["think"])
+        vendor = cfg["sampling"] == "vendor"
+        inner = OllamaProvider(name, cfg["host"], num_ctx=cfg["num_ctx"], model_default_sampling=cfg["sampling"] == "model",
+                               strip_think=True, timeout=cfg["timeout"], think=cfg["think"],
+                               fixed_sampling=dict(VENDOR_SAMPLING) if vendor else None)
         return MeteredProvider(RetryingProvider(inner), role=role)
     return MeteredProvider(RetryingProvider(AnthropicProvider(model=model)), role=role)
 

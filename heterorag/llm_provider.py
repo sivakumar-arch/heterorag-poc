@@ -423,6 +423,9 @@ class OllamaProvider(LLMProvider):
     ``strip_think``             remove <think>...</think> blocks that reasoning models put in the reply.
     ``timeout``                 seconds before a request is abandoned.
     ``client``                  an object with ``chat(**kw)``, for tests.
+    ``fixed_sampling``          sampling options sent on every call in place of the caller's temperature (study 1b,
+                                A3: ``llm_config.VENDOR_SAMPLING``). None, the default, leaves the behaviour as
+                                frozen at cp1c-1b-freeze.
     """
 
     DEFAULT_MODEL = "llama3"
@@ -439,8 +442,10 @@ class OllamaProvider(LLMProvider):
         timeout: float | None = None,
         client=None,
         think=None,
+        fixed_sampling: dict | None = None,
     ):
         self.model = model
+        self.fixed_sampling = dict(fixed_sampling) if fixed_sampling else None
         self.num_ctx, self.model_default_sampling, self.strip_think = num_ctx, model_default_sampling, strip_think
         self.think = think      # None: the model's own mode; False/True/"low"/"medium"/"high" are sent to Ollama as given
         self.timeout = timeout
@@ -470,11 +475,17 @@ class OllamaProvider(LLMProvider):
                 f"of the context window ({self.num_ctx}); Ollama would drop the start of the prompt. The call was not sent")
 
     def sampling_sent(self) -> str:
+        fixed = getattr(self, "fixed_sampling", None)      # getattr: an instance made without __init__ has none
+        if fixed:
+            return ",".join(f"{k}={fixed[k]}" for k in sorted(fixed))
         return "model_default" if self.model_default_sampling else "temperature"
 
     def options(self, max_tokens: int, temperature: float) -> dict:
         opts: dict = {"num_predict": max_tokens}
-        if not self.model_default_sampling:
+        fixed = getattr(self, "fixed_sampling", None)
+        if fixed:
+            opts.update(fixed)
+        elif not self.model_default_sampling:
             opts["temperature"] = temperature
         if self.num_ctx:
             opts["num_ctx"] = self.num_ctx
